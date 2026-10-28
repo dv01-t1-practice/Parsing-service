@@ -1,0 +1,37 @@
+quarkus:
+  application:
+    name: parsing-service
+  rest-client:
+    github:
+      url: https://raw.githubusercontent.com
+  datasource:
+    db-kind: postgresql
+    username: ${POSTGRES_USER:admin}
+    password: ${POSTGRES_PASSWORD:admin}
+    jdbc:
+      url: ${POSTGRES_DB:jdbc:postgresql://db:5434/postgres}
+  hibernate-orm:
+    physical-naming-strategy: org.hibernate.boot.model.naming.CamelCaseToUnderscoresNamingStrategy
+    schema-management:
+      strategy: validate
+  flyway:
+    migrate-at-start: true
+  log:
+    category:
+      "io.quarkus.category":
+        level: INFO
+
+kafka:
+  bootstrap:
+    servers: ${KAFKA_BOOTSTRAP_SERVERS:kafka:9092}
+
+mp:
+  messaging:
+    outgoing:
+      parsing-results:
+        connector: smallrye-kafka
+        topic: parsing-results
+    incoming:
+      parsing-requests:
+        connector: smallrye-kafka
+        topic: parsing-requests
