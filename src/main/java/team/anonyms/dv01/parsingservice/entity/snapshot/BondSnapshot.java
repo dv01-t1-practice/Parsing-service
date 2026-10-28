@@ -26,6 +26,7 @@ public class BondSnapshot extends InstrumentDetails {
         ONCE_IN_YEAR
     }
 
+    @Setter
     @Id
     @OneToOne(fetch = FetchType.LAZY, optional = false)
     private InstrumentSnapshot instrumentSnapshot;

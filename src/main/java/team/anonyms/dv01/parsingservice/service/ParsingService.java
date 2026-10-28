@@ -1,8 +1,9 @@
 package team.anonyms.dv01.parsingservice.service;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.json.JsonMapper;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.persistence.EntityNotFoundException;
@@ -10,29 +11,59 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.eclipse.microprofile.rest.client.inject.RestClient;
 import team.anonyms.dv01.parsingservice.dto.InstrumentData;
+import team.anonyms.dv01.parsingservice.entity.snapshot.BondSnapshot;
+import team.anonyms.dv01.parsingservice.entity.snapshot.InstrumentDetails;
+import team.anonyms.dv01.parsingservice.entity.snapshot.InstrumentSnapshot;
+import team.anonyms.dv01.parsingservice.repository.CurrencyRepository;
 import team.anonyms.dv01.parsingservice.service.client.GitHubClient;
 
-import java.util.*;
+import java.util.stream.StreamSupport;
 
 @Slf4j
 @RequiredArgsConstructor
 @ApplicationScoped
 public class ParsingService {
-    private final JsonMapper jsonMapper;
+    private final ObjectMapper objectMapper;
+    private final CurrencyRepository currencyRepository;
 
     @Inject
     @RestClient
     GitHubClient gitHubClient;
 
+    // TODO: refactor later
     public InstrumentData parse(String isin) {
         String json = gitHubClient.getFile();
 
         try {
-            List<InstrumentData> instrumentDataList = jsonMapper.readValue(json, new TypeReference<>() {});
-
-            return instrumentDataList.stream().filter(
-                    (instrumentData) -> instrumentData.instrumentSnapshot().getIsin().equals(isin)).findFirst()
+            JsonNode instrumentDataNode = StreamSupport.stream(objectMapper.readTree(json).spliterator(), false)
+                    .filter((node) -> isin.equals(node.path("instrumentSnapshot").path("isin").asText()))
+                    .findFirst()
                     .orElseThrow(() -> new EntityNotFoundException("Instrument is not found; isin=" + isin));
+
+            ObjectNode instrumentSnapshotNode = (ObjectNode) instrumentDataNode.get("instrumentSnapshot");
+            String currency = instrumentSnapshotNode.remove("currency").asText();
+
+            InstrumentSnapshot instrumentSnapshot = objectMapper.treeToValue(
+                    instrumentSnapshotNode, InstrumentSnapshot.class
+            );
+
+            instrumentSnapshot.setCurrency(
+                    currencyRepository.findByName(currency).orElseThrow(
+                            () -> new EntityNotFoundException("Currency is not found; currency=" + currency)
+                    )
+            );
+
+            InstrumentDetails instrumentDetails = switch (instrumentSnapshot.getType()) {
+                case BOND -> {
+                    BondSnapshot bondSnapshot = objectMapper.treeToValue(
+                            instrumentDataNode.get("instrumentDetails"), BondSnapshot.class);
+                    bondSnapshot.setInstrumentSnapshot(instrumentSnapshot);
+
+                    yield bondSnapshot;
+                }
+            };
+
+            return new InstrumentData(instrumentSnapshot, instrumentDetails);
         } catch (JsonProcessingException e) {
             throw new RuntimeException("JSON cannot be parsed", e);
         }
