@@ -37,7 +37,9 @@ public class KafkaConsumerService {
             kafkaProducerService.sendParsingResult(
                     new InstrumentData(
                             instrumentSnapshotOptional.get(),
-                            bondSnapshotRepository.findById(instrumentSnapshotOptional.get().getId()) // TODO: fix in the future!!!
+                            bondSnapshotRepository.findById(instrumentSnapshotOptional.get().getId()), // TODO: fix in the future!!!
+                            parsingRequest.scenarioId(),
+                            parsingRequest.riskMetric()
                     )
             );
 
@@ -45,7 +47,7 @@ public class KafkaConsumerService {
         }
 
         try {
-            InstrumentData instrumentData = parsingService.parse(parsingRequest.isin());
+            InstrumentData instrumentData = parsingService.parse(parsingRequest);
 
             switch (instrumentData.instrumentSnapshot().getType()) {
                 case BOND ->  {

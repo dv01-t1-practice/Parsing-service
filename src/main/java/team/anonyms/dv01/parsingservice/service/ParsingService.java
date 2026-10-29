@@ -11,6 +11,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.eclipse.microprofile.rest.client.inject.RestClient;
 import team.anonyms.dv01.parsingservice.dto.InstrumentData;
+import team.anonyms.dv01.parsingservice.dto.kafka.ParsingRequest;
 import team.anonyms.dv01.parsingservice.entity.snapshot.BondSnapshot;
 import team.anonyms.dv01.parsingservice.entity.snapshot.InstrumentDetails;
 import team.anonyms.dv01.parsingservice.entity.snapshot.InstrumentSnapshot;
@@ -31,7 +32,8 @@ public class ParsingService {
     GitHubClient gitHubClient;
 
     // TODO: refactor later
-    public InstrumentData parse(String isin) {
+    public InstrumentData parse(ParsingRequest parsingRequest) {
+        String isin = parsingRequest.isin();
         String json = gitHubClient.getFile();
 
         try {
@@ -63,7 +65,12 @@ public class ParsingService {
                 }
             };
 
-            return new InstrumentData(instrumentSnapshot, instrumentDetails);
+            return new InstrumentData(
+                    instrumentSnapshot,
+                    instrumentDetails,
+                    parsingRequest.scenarioId(),
+                    parsingRequest.riskMetric()
+            );
         } catch (JsonProcessingException e) {
             throw new RuntimeException("JSON cannot be parsed", e);
         }

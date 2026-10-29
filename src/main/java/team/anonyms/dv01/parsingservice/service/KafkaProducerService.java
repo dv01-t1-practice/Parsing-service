@@ -19,6 +19,8 @@ public class KafkaProducerService {
         switch (instrumentSnapshot.getType()) {
             case BOND -> parsingRequestEmitter.send(
                     new ParsingResult(
+                            instrumentData.scenarioId(),
+                            instrumentData.riskMetric(),
                             instrumentSnapshot.getIsin(),
                             "BOND",
                             instrumentSnapshot.getName(),
