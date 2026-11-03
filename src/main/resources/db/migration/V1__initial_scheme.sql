@@ -14,7 +14,7 @@ CREATE TABLE instrument_snapshots(
     nominal_price NUMERIC   NOT NULL,
     clean_price   NUMERIC   NOT NULL,
     source        VARCHAR   NOT NULL,
-    relevant_at   TIMESTAMP NOT NULL
+    fetched_at    TIMESTAMP NOT NULL
 );
 
 CREATE TABLE bond_snapshots(
@@ -27,8 +27,8 @@ CREATE TABLE bond_snapshots(
     convexity                NUMERIC NOT NULL
 );
 
-INSERT INTO currencies (currency, price_in_rubles) VALUES
-    ('RUB', 1),
-    ('CNY', 12.08),
-    ('USD', 95.35),
-    ('EUR', 104.80);
+INSERT INTO currencies (currency, price_in_rubles, relevant_at) VALUES
+    ('RUB', 1,      now()),
+    ('CNY', 12.08,  now()),
+    ('USD', 95.35,  now()),
+    ('EUR', 104.80, now());
