@@ -1,9 +1,9 @@
-package team.anonyms.dv01.parsingservice.entity.snapshot;
+package team.anonyms.stockcalculator.parsingservice.entity.snapshot;
 
 import io.smallrye.common.constraint.NotNull;
 import jakarta.persistence.*;
 import lombok.*;
-import team.anonyms.dv01.parsingservice.entity.Currency;
+import team.anonyms.stockcalculator.parsingservice.entity.Currency;
 
 import java.math.BigDecimal;
 import java.time.Instant;

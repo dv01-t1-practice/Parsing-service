@@ -1,4 +1,4 @@
-package team.anonyms.dv01.parsingservice.entity.snapshot;
+package team.anonyms.stockcalculator.parsingservice.entity.snapshot;
 
 import io.smallrye.common.constraint.NotNull;
 import jakarta.persistence.*;

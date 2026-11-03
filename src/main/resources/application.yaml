@@ -30,8 +30,12 @@ mp:
     outgoing:
       parsing-results:
         connector: smallrye-kafka
-        topic: parsing-results
+        topic: parsing.results
     incoming:
       parsing-requests:
         connector: smallrye-kafka
-        topic: parsing-requests
+        topic: parsing.requests
+        auto:
+          offset:
+            reset: earliest
+        failure-strategy: ignore

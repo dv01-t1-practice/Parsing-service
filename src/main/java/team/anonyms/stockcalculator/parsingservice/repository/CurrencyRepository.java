@@ -1,8 +1,8 @@
-package team.anonyms.dv01.parsingservice.repository;
+package team.anonyms.stockcalculator.parsingservice.repository;
 
 import io.quarkus.hibernate.orm.panache.PanacheRepositoryBase;
 import jakarta.enterprise.context.ApplicationScoped;
-import team.anonyms.dv01.parsingservice.entity.Currency;
+import team.anonyms.stockcalculator.parsingservice.entity.Currency;
 
 import java.util.Optional;
 

@@ -1,4 +1,4 @@
-package team.anonyms.dv01.parsingservice.service;
+package team.anonyms.stockcalculator.parsingservice.service;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -10,13 +10,13 @@ import jakarta.persistence.EntityNotFoundException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.eclipse.microprofile.rest.client.inject.RestClient;
-import team.anonyms.dv01.parsingservice.dto.InstrumentData;
-import team.anonyms.dv01.parsingservice.dto.kafka.ParsingRequest;
-import team.anonyms.dv01.parsingservice.entity.snapshot.BondSnapshot;
-import team.anonyms.dv01.parsingservice.entity.snapshot.InstrumentDetails;
-import team.anonyms.dv01.parsingservice.entity.snapshot.InstrumentSnapshot;
-import team.anonyms.dv01.parsingservice.repository.CurrencyRepository;
-import team.anonyms.dv01.parsingservice.service.client.GitHubClient;
+import team.anonyms.stockcalculator.parsingservice.dto.InstrumentData;
+import team.anonyms.stockcalculator.parsingservice.dto.kafka.ParsingRequest;
+import team.anonyms.stockcalculator.parsingservice.entity.snapshot.BondSnapshot;
+import team.anonyms.stockcalculator.parsingservice.entity.snapshot.InstrumentDetails;
+import team.anonyms.stockcalculator.parsingservice.entity.snapshot.InstrumentSnapshot;
+import team.anonyms.stockcalculator.parsingservice.repository.CurrencyRepository;
+import team.anonyms.stockcalculator.parsingservice.service.client.GitHubClient;
 
 import java.util.stream.StreamSupport;
 
@@ -31,8 +31,12 @@ public class ParsingService {
     @RestClient
     GitHubClient gitHubClient;
 
+    public InstrumentData parseMoex(ParsingRequest parsingRequest) {
+        return null;
+    }
+
     // TODO: refactor later
-    public InstrumentData parse(ParsingRequest parsingRequest) {
+    public InstrumentData parseMockGithub(ParsingRequest parsingRequest) {
         String isin = parsingRequest.isin();
         String json = gitHubClient.getFile();
 

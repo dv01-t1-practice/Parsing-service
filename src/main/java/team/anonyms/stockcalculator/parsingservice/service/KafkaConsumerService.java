@@ -1,15 +1,16 @@
-package team.anonyms.dv01.parsingservice.service;
+package team.anonyms.stockcalculator.parsingservice.service;
 
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.transaction.Transactional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.eclipse.microprofile.reactive.messaging.Incoming;
-import team.anonyms.dv01.parsingservice.dto.InstrumentData;
-import team.anonyms.dv01.parsingservice.dto.kafka.ParsingRequest;
-import team.anonyms.dv01.parsingservice.entity.snapshot.BondSnapshot;
-import team.anonyms.dv01.parsingservice.entity.snapshot.InstrumentSnapshot;
-import team.anonyms.dv01.parsingservice.repository.BondSnapshotRepository;
-import team.anonyms.dv01.parsingservice.repository.InstrumentSnapshotRepository;
+import team.anonyms.stockcalculator.parsingservice.dto.InstrumentData;
+import team.anonyms.stockcalculator.parsingservice.dto.kafka.ParsingRequest;
+import team.anonyms.stockcalculator.parsingservice.entity.snapshot.BondSnapshot;
+import team.anonyms.stockcalculator.parsingservice.entity.snapshot.InstrumentSnapshot;
+import team.anonyms.stockcalculator.parsingservice.repository.BondSnapshotRepository;
+import team.anonyms.stockcalculator.parsingservice.repository.InstrumentSnapshotRepository;
 
 import java.util.Optional;
 
@@ -24,6 +25,7 @@ public class KafkaConsumerService {
 
     // TODO: improve error handling
     @Incoming("parsing-requests")
+    @Transactional
     public void consumeParsingResult(ParsingRequest parsingRequest) {
         log.atInfo()
                 .setMessage("Request for parsing is received")
@@ -47,7 +49,7 @@ public class KafkaConsumerService {
         }
 
         try {
-            InstrumentData instrumentData = parsingService.parse(parsingRequest);
+            InstrumentData instrumentData = parsingService.parseMockGithub(parsingRequest);
 
             switch (instrumentData.instrumentSnapshot().getType()) {
                 case BOND ->  {
@@ -61,7 +63,7 @@ public class KafkaConsumerService {
         } catch (RuntimeException e) {
             log.atError()
                     .setMessage(e.getMessage())
-                    .setCause(e.getCause())
+                    .setCause(e)
                     .log();
         }
     }
