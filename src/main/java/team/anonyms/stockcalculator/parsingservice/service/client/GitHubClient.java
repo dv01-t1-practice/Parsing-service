@@ -1,4 +1,4 @@
-package team.anonyms.dv01.parsingservice.service.client;
+package team.anonyms.stockcalculator.parsingservice.service.client;
 
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.Path;

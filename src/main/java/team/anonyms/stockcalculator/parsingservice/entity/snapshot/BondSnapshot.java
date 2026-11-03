@@ -1,4 +1,4 @@
-package team.anonyms.dv01.parsingservice.entity.snapshot;
+package team.anonyms.stockcalculator.parsingservice.entity.snapshot;
 
 import io.smallrye.common.constraint.NotNull;
 import jakarta.persistence.*;
@@ -26,6 +26,7 @@ public class BondSnapshot extends InstrumentDetails {
         ONCE_IN_YEAR
     }
 
+    @Setter
     @Id
     @OneToOne(fetch = FetchType.LAZY, optional = false)
     private InstrumentSnapshot instrumentSnapshot;
