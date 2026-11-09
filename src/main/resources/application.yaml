@@ -4,6 +4,10 @@ quarkus:
   rest-client:
     github:
       url: https://raw.githubusercontent.com
+    moex:
+      url: https://passport.moex.com
+    moex-iss:
+      url: https://iss.moex.com
   datasource:
     db-kind: postgresql
     username: ${POSTGRES_USER:admin}
@@ -20,6 +24,15 @@ quarkus:
     category:
       "io.quarkus.category":
         level: INFO
+  tls:
+    moex:
+      trust-store:
+        pem:
+          certs: /certs/russian_trusted_root.pem
+
+moex:
+  username: ${MOEX_USERNAME}
+  password: ${MOEX_PASSWORD}
 
 kafka:
   bootstrap:

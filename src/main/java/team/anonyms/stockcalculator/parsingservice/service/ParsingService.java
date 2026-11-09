@@ -17,6 +17,8 @@ import team.anonyms.stockcalculator.parsingservice.entity.snapshot.InstrumentDet
 import team.anonyms.stockcalculator.parsingservice.entity.snapshot.InstrumentSnapshot;
 import team.anonyms.stockcalculator.parsingservice.repository.CurrencyRepository;
 import team.anonyms.stockcalculator.parsingservice.service.client.GitHubClient;
+import team.anonyms.stockcalculator.parsingservice.service.client.MoexIssClient;
+import team.anonyms.stockcalculator.parsingservice.service.client.MoexPassportClient;
 
 import java.util.stream.StreamSupport;
 
@@ -27,56 +29,14 @@ public class ParsingService {
     private final ObjectMapper objectMapper;
     private final CurrencyRepository currencyRepository;
 
-    @Inject
     @RestClient
-    GitHubClient gitHubClient;
+    private final GitHubClient gitHubClient;
+    @RestClient
+    private final MoexIssClient moexIssClient;
+    @RestClient
+    private final MoexPassportClient moexPassportClient;
 
     public InstrumentData parseMoex(ParsingRequest parsingRequest) {
         return null;
-    }
-
-    // TODO: refactor later
-    public InstrumentData parseMockGithub(ParsingRequest parsingRequest) {
-        String isin = parsingRequest.isin();
-        String json = gitHubClient.getFile();
-
-        try {
-            JsonNode instrumentDataNode = StreamSupport.stream(objectMapper.readTree(json).spliterator(), false)
-                    .filter((node) -> isin.equals(node.path("instrumentSnapshot").path("isin").asText()))
-                    .findFirst()
-                    .orElseThrow(() -> new EntityNotFoundException("Instrument is not found; isin=" + isin));
-
-            ObjectNode instrumentSnapshotNode = (ObjectNode) instrumentDataNode.get("instrumentSnapshot");
-            String currency = instrumentSnapshotNode.remove("currency").asText();
-
-            InstrumentSnapshot instrumentSnapshot = objectMapper.treeToValue(
-                    instrumentSnapshotNode, InstrumentSnapshot.class
-            );
-
-            instrumentSnapshot.setCurrency(
-                    currencyRepository.findByName(currency).orElseThrow(
-                            () -> new EntityNotFoundException("Currency is not found; currency=" + currency)
-                    )
-            );
-
-            InstrumentDetails instrumentDetails = switch (instrumentSnapshot.getType()) {
-                case BOND -> {
-                    BondSnapshot bondSnapshot = objectMapper.treeToValue(
-                            instrumentDataNode.get("instrumentDetails"), BondSnapshot.class);
-                    bondSnapshot.setInstrumentSnapshot(instrumentSnapshot);
-
-                    yield bondSnapshot;
-                }
-            };
-
-            return new InstrumentData(
-                    instrumentSnapshot,
-                    instrumentDetails,
-                    parsingRequest.scenarioId(),
-                    parsingRequest.riskMetric()
-            );
-        } catch (JsonProcessingException e) {
-            throw new RuntimeException("JSON cannot be parsed", e);
-        }
     }
 }
