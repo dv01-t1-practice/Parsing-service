@@ -1,13 +1,29 @@
 quarkus:
   application:
     name: parsing-service
+  rest:
+    path: /api/v1
   rest-client:
-    github:
-      url: https://raw.githubusercontent.com
-    moex:
-      url: https://passport.moex.com
     moex-iss:
       url: https://iss.moex.com
+      connect-timeout: 5000
+      read-timeout: 10000
+      # Some networks freeze a connection to ISS after ~18 KB of responses, so every request gets its own connection
+      keep-alive-enabled: false
+    moex-passport:
+      url: https://passport.moex.com
+      # passport.moex.com is signed by the Russian Trusted Sub CA, which is not trusted by the JDK
+      tls-configuration-name: moex-passport
+      connect-timeout: 5000
+      read-timeout: 10000
+  tls:
+    moex-passport:
+      trust-store:
+        pem:
+          certs: certificates/russian_trusted_root_ca.crt,certificates/russian_trusted_sub_ca.crt
+  native:
+    resources:
+      includes: certificates/*.crt
   datasource:
     db-kind: postgresql
     username: ${POSTGRES_USER:admin}
@@ -20,19 +36,27 @@ quarkus:
       strategy: validate
   flyway:
     migrate-at-start: true
+  swagger-ui:
+    always-include: true
   log:
     category:
       "io.quarkus.category":
         level: INFO
-  tls:
-    moex:
-      trust-store:
-        pem:
-          certs: /certs/russian_trusted_root.pem
 
 moex:
-  username: ${MOEX_USERNAME}
-  password: ${MOEX_PASSWORD}
+  # Optional. Without credentials ISS is used anonymously: the same data delayed by 15 minutes.
+  username: ${MOEX_USERNAME:}
+  password: ${MOEX_PASSWORD:}
+  passport:
+    certificate-ttl: PT1H
+  iss:
+    # Deadline of a whole ISS response including its body (read-timeout covers only response headers)
+    request-timeout: PT15S
+
+parsing:
+  # A snapshot taken less than this time ago is reused instead of parsing MOEX again
+  instrument-snapshot-ttl: PT15M
+  currency-snapshot-ttl: PT15M
 
 kafka:
   bootstrap:
@@ -52,3 +76,8 @@ mp:
           offset:
             reset: earliest
         failure-strategy: ignore
+        # Parsing one instrument makes up to 7 requests to MOEX with a 15-second deadline each. A record processed
+        # longer than this marks the channel as failed and stops consuming, so the limit is above the worst case.
+        throttled:
+          unprocessed-record-max-age:
+            ms: 300000

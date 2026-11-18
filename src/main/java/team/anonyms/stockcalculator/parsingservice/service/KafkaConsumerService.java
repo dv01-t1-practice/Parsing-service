@@ -1,70 +1,64 @@
 package team.anonyms.stockcalculator.parsingservice.service;
 
+import io.smallrye.reactive.messaging.annotations.Blocking;
 import jakarta.enterprise.context.ApplicationScoped;
-import jakarta.transaction.Transactional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.eclipse.microprofile.reactive.messaging.Incoming;
-import team.anonyms.stockcalculator.parsingservice.dto.InstrumentData;
 import team.anonyms.stockcalculator.parsingservice.dto.kafka.ParsingRequest;
-import team.anonyms.stockcalculator.parsingservice.entity.snapshot.BondSnapshot;
-import team.anonyms.stockcalculator.parsingservice.entity.snapshot.InstrumentSnapshot;
-import team.anonyms.stockcalculator.parsingservice.repository.BondSnapshotRepository;
-import team.anonyms.stockcalculator.parsingservice.repository.InstrumentSnapshotRepository;
-
-import java.util.Optional;
+import team.anonyms.stockcalculator.parsingservice.dto.kafka.ParsingResult;
+import team.anonyms.stockcalculator.parsingservice.exception.ParsingException;
 
 @Slf4j
 @RequiredArgsConstructor
 @ApplicationScoped
 public class KafkaConsumerService {
-    private final ParsingService parsingService;
+    private final SnapshotService snapshotService;
     private final KafkaProducerService kafkaProducerService;
-    private final InstrumentSnapshotRepository instrumentSnapshotRepository;
-    private final BondSnapshotRepository bondSnapshotRepository;
 
-    // TODO: improve error handling
+    /**
+     * Every request is answered, even a failed one, so the risk service never waits for a result forever.
+     * Parsing makes blocking HTTP and database calls, so it runs on a worker thread.
+     */
     @Incoming("parsing-requests")
-    @Transactional
-    public void consumeParsingResult(ParsingRequest parsingRequest) {
+    @Blocking
+    public void consumeParsingRequest(ParsingRequest parsingRequest) {
+        if (parsingRequest == null) {
+            log.atWarn().setMessage("Empty or malformed parsing request is skipped").log();
+            return;
+        }
+
         log.atInfo()
                 .setMessage("Request for parsing is received")
                 .addKeyValue("parsingRequest", parsingRequest)
                 .log();
 
-        Optional<InstrumentSnapshot> instrumentSnapshotOptional = instrumentSnapshotRepository
-                .findByIsinOptional(parsingRequest.isin());
+        kafkaProducerService.sendParsingResult(parse(parsingRequest));
+    }
 
-        if (instrumentSnapshotOptional.isPresent()) {
-            kafkaProducerService.sendParsingResult(
-                    new InstrumentData(
-                            instrumentSnapshotOptional.get(),
-                            bondSnapshotRepository.findById(instrumentSnapshotOptional.get().getId()), // TODO: fix in the future!!!
-                            parsingRequest.scenarioId(),
-                            parsingRequest.riskMetric()
-                    )
-            );
-
-            return;
+    private ParsingResult parse(ParsingRequest parsingRequest) {
+        if (parsingRequest.isin() == null || parsingRequest.isin().isBlank()) {
+            return ParsingResult.failure(parsingRequest, "ISIN is empty");
         }
 
         try {
-            InstrumentData instrumentData = parsingService.parseMockGithub(parsingRequest);
+            return ParsingResult.success(parsingRequest, snapshotService.getOrCreateSnapshot(parsingRequest.isin()));
+        } catch (ParsingException e) {
+            log.atWarn()
+                    .setMessage("Instrument cannot be parsed")
+                    .addKeyValue("isin", parsingRequest.isin())
+                    .addKeyValue("error", e.getMessage())
+                    .log();
 
-            switch (instrumentData.instrumentSnapshot().getType()) {
-                case BOND ->  {
-                    instrumentSnapshotRepository.persist(instrumentData.instrumentSnapshot());
-                    bondSnapshotRepository.persist((BondSnapshot) instrumentData.instrumentDetails());
-
-                    kafkaProducerService.sendParsingResult(instrumentData);
-                }
-            }
-
+            return ParsingResult.failure(parsingRequest, e.getMessage());
         } catch (RuntimeException e) {
             log.atError()
-                    .setMessage(e.getMessage())
+                    .setMessage("Unexpected error while parsing an instrument")
+                    .addKeyValue("isin", parsingRequest.isin())
                     .setCause(e)
                     .log();
+
+            return ParsingResult.failure(parsingRequest, "Unexpected error of the parsing service: " + e.getMessage());
         }
     }
 }
