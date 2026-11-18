@@ -1,0 +1,7 @@
+{
+"securities": {
+	"columns": ["secid", "isin", "shortname", "name", "is_traded", "type", "group", "primary_boardid"], 
+	"data": [
+		["SU26238RMFS4", "RU000A1038V6", "ОФЗ 26238", "ОФЗ-ПД 26238 15\/05\/2041", 1, "ofz_bond", "stock_bonds", "TQOB"]
+	]
+}}

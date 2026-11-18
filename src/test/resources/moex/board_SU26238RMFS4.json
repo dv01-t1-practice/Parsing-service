@@ -1,0 +1,25 @@
+{
+"securities": {
+	"columns": ["SECID", "BOARDID", "SHORTNAME", "SECNAME", "ISIN", "FACEUNIT", "CURRENCYID", "FACEVALUE", "FACEVALUEONSETTLEDATE", "LOTSIZE", "ACCRUEDINT", "COUPONVALUE", "COUPONPERCENT", "COUPONPERIOD", "NEXTCOUPON", "MATDATE", "OFFERDATE", "SETTLEDATE", "PREVPRICE", "PREVWAPRICE", "PREVLEGALCLOSEPRICE", "YIELDATPREVWAPRICE"], 
+	"data": [
+		["SU26238RMFS4", "TQOB", "ОФЗ 26238", "ОФЗ-ПД 26238 15\/05\/2041", "RU000A1038V6", "SUR", "SUR", 1000, 1000, 1, 32.48, 35.4, 7.1000000000, 182, "2026-12-02", "2041-05-15", null, "2026-11-17", 51.592, 51.605, 51.577, 16.23]
+	]
+},
+"marketdata": {
+	"columns": ["LAST", "LCURRENTPRICE", "MARKETPRICETODAY", "MARKETPRICE", "YIELD", "DURATION", "SYSTIME"], 
+	"data": [
+		[51.445, 51.441, 51.42, null, 16.28, 2442, "2026-11-16 19:41:14"]
+	]
+},
+"marketdata_yields": {
+	"columns": ["PRICE", "YIELDDATE", "YIELDDATETYPE", "EFFECTIVEYIELD", "DURATION"], 
+	"data": [
+		[51.445, "2041-05-15", "MATDATE", 16.2808, 2442]
+	]
+},
+"dataversion": {
+	"columns": ["trade_date"], 
+	"data": [
+		["2026-11-16"]
+	]
+}}
