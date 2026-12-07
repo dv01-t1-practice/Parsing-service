@@ -58,7 +58,14 @@ public final class IssTable {
      * @return the first row, or a row without values if the table is empty
      */
     public Row firstRowOrEmpty() {
-        return firstRow().orElseGet(() -> new Row(null));
+        return firstRow().orElseGet(this::emptyRow);
+    }
+
+    /**
+     * @return a row without values: every getter returns {@code null}
+     */
+    public Row emptyRow() {
+        return new Row(null);
     }
 
     public final class Row {

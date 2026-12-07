@@ -5,7 +5,7 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.persistence.EntityNotFoundException;
 import jakarta.transaction.Transactional;
 import lombok.extern.slf4j.Slf4j;
-import org.eclipse.microprofile.config.inject.ConfigProperty;
+import team.anonyms.stockcalculator.parsingservice.dto.snapshot.CurrencySnapshotDto;
 import team.anonyms.stockcalculator.parsingservice.dto.snapshot.InstrumentSnapshotDto;
 import team.anonyms.stockcalculator.parsingservice.entity.CurrencySnapshot;
 import team.anonyms.stockcalculator.parsingservice.entity.snapshot.BondSnapshot;
@@ -16,17 +16,22 @@ import team.anonyms.stockcalculator.parsingservice.repository.CurrencySnapshotRe
 import team.anonyms.stockcalculator.parsingservice.repository.InstrumentSnapshotRepository;
 import team.anonyms.stockcalculator.parsingservice.service.moex.MoexBondParser;
 
-import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 /**
- * Snapshots are immutable. A snapshot taken less than {@code parsing.instrument-snapshot-ttl} ago is reused
- * (MOEX ISS data for anonymous clients is delayed by 15 minutes anyway), otherwise a new one is parsed.
+ * Snapshots are immutable. An instrument is parsed only when a calculation requests it, and at most once in a day
+ * window (see {@link SnapshotWindow}): a snapshot taken in the current window is reused, so the warm data is
+ * returned without requests to MOEX.
  * <p>
- * Requests to MOEX are made outside transactions, so a slow response never holds a database connection.
+ * Requests to MOEX are made outside transactions, so a slow response never holds a database connection. Parsing
+ * requests are consumed one at a time, so an instrument is never parsed twice concurrently.
  */
 @Slf4j
 @ApplicationScoped
@@ -37,7 +42,7 @@ public class SnapshotService {
     private final BondSnapshotRepository bondSnapshotRepository;
     private final CurrencySnapshotRepository currencySnapshotRepository;
     private final SnapshotMapper snapshotMapper;
-    private final Duration instrumentSnapshotTtl;
+    private final SnapshotWindow snapshotWindow;
 
     public SnapshotService(
             ParsingService parsingService,
@@ -46,8 +51,7 @@ public class SnapshotService {
             BondSnapshotRepository bondSnapshotRepository,
             CurrencySnapshotRepository currencySnapshotRepository,
             SnapshotMapper snapshotMapper,
-            @ConfigProperty(name = "parsing.instrument-snapshot-ttl", defaultValue = "PT15M")
-            Duration instrumentSnapshotTtl
+            SnapshotWindow snapshotWindow
     ) {
         this.parsingService = parsingService;
         this.currencyRateService = currencyRateService;
@@ -55,7 +59,7 @@ public class SnapshotService {
         this.bondSnapshotRepository = bondSnapshotRepository;
         this.currencySnapshotRepository = currencySnapshotRepository;
         this.snapshotMapper = snapshotMapper;
-        this.instrumentSnapshotTtl = instrumentSnapshotTtl;
+        this.snapshotWindow = snapshotWindow;
     }
 
     /**
@@ -63,21 +67,22 @@ public class SnapshotService {
      */
     public InstrumentSnapshotDto getOrCreateSnapshot(String isin) {
         String code = isin.trim().toUpperCase(Locale.ROOT);
+        Instant windowStart = snapshotWindow.startOf(Instant.now());
 
-        Optional<InstrumentSnapshotDto> recentSnapshot = QuarkusTransaction.requiringNew().call(
+        Optional<InstrumentSnapshotDto> warmSnapshot = QuarkusTransaction.requiringNew().call(
                 () -> instrumentSnapshotRepository
-                        .findLatestFetchedAfter(code, Instant.now().minus(instrumentSnapshotTtl))
+                        .findLatestFetchedAfter(code, windowStart)
                         .map(this::toDto)
         );
-        if (recentSnapshot.isPresent()) {
+        if (warmSnapshot.isPresent()) {
             log.atInfo()
-                    .setMessage("Recent snapshot is reused")
+                    .setMessage("Snapshot of the current window is reused, the instrument is not parsed")
                     .addKeyValue("isin", code)
-                    .addKeyValue("snapshotId", recentSnapshot.get().id())
-                    .addKeyValue("fetchedAt", recentSnapshot.get().fetchedAt())
+                    .addKeyValue("snapshotId", warmSnapshot.get().id())
+                    .addKeyValue("fetchedAt", warmSnapshot.get().fetchedAt())
                     .log();
 
-            return recentSnapshot.get();
+            return warmSnapshot.get();
         }
 
         MoexBondParser.ParsedBond parsedBond = parsingService.parseBond(code);
@@ -113,20 +118,79 @@ public class SnapshotService {
      */
     @Transactional
     public InstrumentSnapshotDto getSnapshotById(UUID snapshotId) {
+        return toDto(findSnapshot(snapshotId));
+    }
+
+    /**
+     * @return snapshots of the rates a calculation with the instrument snapshot used: of its face currency and of its
+     * settlement currency. Ruble has no snapshots, its rate is always 1, so the list is empty for ruble instruments.
+     * @throws EntityNotFoundException if there is no snapshot with the ID
+     */
+    @Transactional
+    public List<CurrencySnapshotDto> getCurrencySnapshotsBySnapshotId(UUID snapshotId) {
+        InstrumentSnapshot instrumentSnapshot = findSnapshot(snapshotId);
+
+        return switch (instrumentSnapshot.getType()) {
+            case BOND -> {
+                BondSnapshot bondSnapshot = findBondSnapshot(instrumentSnapshot.getId());
+
+                yield Stream.of(bondSnapshot.getFaceCurrencySnapshot(), bondSnapshot.getSettlementCurrencySnapshot())
+                        .filter(Objects::nonNull)
+                        .map(snapshotMapper::currencySnapshotToDto)
+                        .distinct()
+                        .toList();
+            }
+        };
+    }
+
+    /**
+     * @throws EntityNotFoundException if there is no currency snapshot with the ID
+     */
+    @Transactional
+    public CurrencySnapshotDto getCurrencySnapshotById(UUID currencySnapshotId) {
+        return currencySnapshotRepository.findByIdOptional(currencySnapshotId)
+                .map(snapshotMapper::currencySnapshotToDto)
+                .orElseThrow(() -> new EntityNotFoundException(
+                        "Currency snapshot is not found; id=" + currencySnapshotId
+                ));
+    }
+
+    /**
+     * @param date day of the window, today if {@code null}
+     * @param currency ISO 4217 code, e.g. USD; {@code null} for every currency
+     * @return snapshots taken in the window of the day, by currency, the latest first
+     */
+    @Transactional
+    public List<CurrencySnapshotDto> getCurrencySnapshotsByDate(LocalDate date, String currency) {
+        LocalDate windowDate = date != null ? date : snapshotWindow.dateOf(Instant.now());
+        String currencyCode = currency == null || currency.isBlank()
+                ? null
+                : currency.strip().toUpperCase(Locale.ROOT);
+
+        return currencySnapshotRepository.findAllFetchedBetween(
+                        snapshotWindow.startOf(windowDate),
+                        snapshotWindow.endOf(windowDate),
+                        currencyCode
+                )
+                .stream()
+                .map(snapshotMapper::currencySnapshotToDto)
+                .toList();
+    }
+
+    private InstrumentSnapshot findSnapshot(UUID snapshotId) {
         return instrumentSnapshotRepository.findByIdOptional(snapshotId)
-                .map(this::toDto)
                 .orElseThrow(() -> new EntityNotFoundException("Snapshot is not found; id=" + snapshotId));
+    }
+
+    private BondSnapshot findBondSnapshot(UUID instrumentSnapshotId) {
+        return bondSnapshotRepository.findWithDetailsById(instrumentSnapshotId).orElseThrow(
+                () -> new EntityNotFoundException("Bond snapshot is not found; id=" + instrumentSnapshotId)
+        );
     }
 
     private InstrumentSnapshotDto toDto(InstrumentSnapshot instrumentSnapshot) {
         return switch (instrumentSnapshot.getType()) {
-            case BOND -> snapshotMapper.bondSnapshotToDto(
-                    bondSnapshotRepository.findWithDetailsById(instrumentSnapshot.getId()).orElseThrow(
-                            () -> new EntityNotFoundException(
-                                    "Bond snapshot is not found; id=" + instrumentSnapshot.getId()
-                            )
-                    )
-            );
+            case BOND -> snapshotMapper.bondSnapshotToDto(findBondSnapshot(instrumentSnapshot.getId()));
         };
     }
 

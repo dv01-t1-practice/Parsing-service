@@ -2,6 +2,7 @@ package team.anonyms.stockcalculator.parsingservice.mapper;
 
 import jakarta.enterprise.context.ApplicationScoped;
 import team.anonyms.stockcalculator.parsingservice.dto.snapshot.CurrencyRateDto;
+import team.anonyms.stockcalculator.parsingservice.dto.snapshot.CurrencySnapshotDto;
 import team.anonyms.stockcalculator.parsingservice.dto.snapshot.InstrumentSnapshotDto;
 import team.anonyms.stockcalculator.parsingservice.dto.snapshot.instrumentdetails.BondCashFlowDto;
 import team.anonyms.stockcalculator.parsingservice.dto.snapshot.instrumentdetails.BondDetailsDto;
@@ -29,6 +30,17 @@ public class SnapshotMapper {
                 instrumentSnapshot.getSource(),
                 instrumentSnapshot.getFetchedAt(),
                 bondDetailsToDto(bondSnapshot)
+        );
+    }
+
+    public CurrencySnapshotDto currencySnapshotToDto(CurrencySnapshot currencySnapshot) {
+        return new CurrencySnapshotDto(
+                currencySnapshot.getId(),
+                currencySnapshot.getCurrency(),
+                currencySnapshot.getRateToRub(),
+                currencySnapshot.getSource().name(),
+                currencySnapshot.getRelevantAt(),
+                currencySnapshot.getFetchedAt()
         );
     }
 

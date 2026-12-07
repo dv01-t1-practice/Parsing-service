@@ -46,6 +46,11 @@ public interface MoexIssClient {
     String CURRENCY_SECURITIES_COLUMNS = "SECID,FACEVALUE,PREVWAPRICE,PREVPRICE,PREVDATE";
     String CURRENCY_MARKETDATA_COLUMNS = "WAPRICE,LAST,SYSTIME";
 
+    String CURRENCY_BOARD_SECURITIES_BLOCKS = "securities";
+    String CURRENCY_BOARD_SECURITIES_COLUMNS = "SECID,FACEVALUE,FACEUNIT,CURRENCYID,PREVWAPRICE,PREVPRICE,PREVDATE";
+    String CURRENCY_BOARD_MARKETDATA_BLOCKS = "marketdata";
+    String CURRENCY_BOARD_MARKETDATA_COLUMNS = "SECID,WAPRICE,LAST,SYSTIME";
+
     /**
      * Full-text search of securities, e.g. by ISIN
      */
@@ -114,6 +119,18 @@ public interface MoexIssClient {
     @Path("/iss/engines/currency/markets/selt/boards/CETS/securities/{secId}.json")
     Uni<JsonNode> currencyPair(
             @RestPath("secId") String secId,
+            @RestQuery("iss.only") String blocks,
+            @RestQuery("securities.columns") String securitiesColumns,
+            @RestQuery("marketdata.columns") String marketDataColumns
+    );
+
+    /**
+     * Every security of the board of the MOEX currency market: currency pairs, swaps and precious metals. One block is
+     * requested at a time, so every response stays small (about 12 KB).
+     */
+    @GET
+    @Path("/iss/engines/currency/markets/selt/boards/CETS/securities.json")
+    Uni<JsonNode> currencyBoard(
             @RestQuery("iss.only") String blocks,
             @RestQuery("securities.columns") String securitiesColumns,
             @RestQuery("marketdata.columns") String marketDataColumns

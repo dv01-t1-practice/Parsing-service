@@ -6,18 +6,20 @@ quarkus:
   rest-client:
     moex-iss:
       url: https://iss.moex.com
+      tls-configuration-name: moex
       connect-timeout: 5000
       read-timeout: 10000
       # Some networks freeze a connection to ISS after ~18 KB of responses, so every request gets its own connection
       keep-alive-enabled: false
     moex-passport:
       url: https://passport.moex.com
-      # passport.moex.com is signed by the Russian Trusted Sub CA, which is not trusted by the JDK
-      tls-configuration-name: moex-passport
+      tls-configuration-name: moex
       connect-timeout: 5000
       read-timeout: 10000
   tls:
-    moex-passport:
+    # iss.moex.com and passport.moex.com share the *.moex.com certificate signed by the Russian Trusted Sub CA,
+    # which is not trusted by the JDK
+    moex:
       trust-store:
         pem:
           certs: certificates/russian_trusted_root_ca.crt,certificates/russian_trusted_sub_ca.crt
@@ -54,9 +56,12 @@ moex:
     request-timeout: PT15S
 
 parsing:
-  # A snapshot taken less than this time ago is reused instead of parsing MOEX again
-  instrument-snapshot-ttl: PT15M
-  currency-snapshot-ttl: PT15M
+  # Snapshots live in fixed day windows: from 00:00 till 24:00 of this time zone (GMT+3). A snapshot taken in the current
+  # window is reused instead of parsing MOEX again, so an instrument or a currency is parsed at most once a day
+  snapshot-window-zone: Europe/Moscow
+  # Rates of all currencies to ruble are snapshotted when a window starts. A currency without a snapshot in the current
+  # window, e.g. if the service was down at 00:00, is parsed when a calculation needs it
+  currency-snapshot-cron: 0 0 0 * * ?
 
 kafka:
   bootstrap:
