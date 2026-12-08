@@ -7,8 +7,11 @@ quarkus:
     moex-iss:
       url: https://iss.moex.com
       tls-configuration-name: moex
-      connect-timeout: 5000
-      read-timeout: 10000
+      # A connection to ISS takes about 60 ms. About 4 % of new connections are never established, and waiting longer
+      # does not help: MoexIssRequests repeats the request with a new connection
+      connect-timeout: 2000
+      # Also limits getting a connection, the TLS handshake included, and every wait for data of a response
+      read-timeout: 5000
       # Some networks freeze a connection to ISS after ~18 KB of responses, so every request gets its own connection
       keep-alive-enabled: false
     moex-passport:
@@ -52,8 +55,16 @@ moex:
   passport:
     certificate-ttl: PT1H
   iss:
-    # Deadline of a whole ISS response including its body (read-timeout covers only response headers)
-    request-timeout: PT15S
+    # Deadline of one attempt of an ISS request, including the whole response body: read-timeout limits only each wait
+    # for data. A response takes about 0.3 seconds
+    request-timeout: PT8S
+    # Attempts of a request that fails to connect, stalls or gets 408, 429 or 5xx. The pauses between them are about
+    # 0.5, 1 and 2 seconds, ±50 % at random
+    max-attempts: 4
+    retry-delay: PT0.5S
+    # Requests to MOEX go one at a time, each at least this long after the previous one has started, so MOEX never gets
+    # bursts of connections
+    min-request-interval: PT0.3S
 
 parsing:
   # Snapshots live in fixed day windows: from 00:00 till 24:00 of this time zone (GMT+3). A snapshot taken in the current
@@ -77,12 +88,25 @@ mp:
       parsing-requests:
         connector: smallrye-kafka
         topic: parsing.requests
+        # Requests are taken in batches, see KafkaConsumerService. A fetch waits up to a second for more requests
+        # (requests never add up to fetch.min.bytes), so the requests of one calculation come in one batch
+        batch: true
+        fetch:
+          min:
+            bytes: 65536
+          max:
+            wait:
+              ms: 1000
+        max:
+          poll:
+            records: 10
         auto:
           offset:
             reset: earliest
         failure-strategy: ignore
-        # Parsing one instrument makes up to 7 requests to MOEX with a 15-second deadline each. A record processed
-        # longer than this marks the channel as failed and stops consuming, so the limit is above the worst case.
+        # A batch is acknowledged when all of its requests are answered. A record unacknowledged longer than this marks
+        # the channel as failed and stops consuming, so the limit is above the worst case: if MOEX does not respond,
+        # each of the 10 instruments of a batch fails after 4 attempts of its first request, in about 40 seconds
         throttled:
           unprocessed-record-max-age:
-            ms: 300000
+            ms: 900000

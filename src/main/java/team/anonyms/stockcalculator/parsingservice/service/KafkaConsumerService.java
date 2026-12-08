@@ -7,7 +7,15 @@ import lombok.extern.slf4j.Slf4j;
 import org.eclipse.microprofile.reactive.messaging.Incoming;
 import team.anonyms.stockcalculator.parsingservice.dto.kafka.ParsingRequest;
 import team.anonyms.stockcalculator.parsingservice.dto.kafka.ParsingResult;
+import team.anonyms.stockcalculator.parsingservice.dto.snapshot.InstrumentSnapshotDto;
 import team.anonyms.stockcalculator.parsingservice.exception.ParsingException;
+import team.anonyms.stockcalculator.parsingservice.service.moex.MoexIssRequests;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 
 @Slf4j
 @RequiredArgsConstructor
@@ -17,48 +25,126 @@ public class KafkaConsumerService {
     private final KafkaProducerService kafkaProducerService;
 
     /**
-     * Every request is answered, even a failed one, so the risk service never waits for a result forever.
-     * Parsing makes blocking HTTP and database calls, so it runs on a worker thread.
+     * Requests are taken in batches: those that have come within a second, e.g. for all trades of a calculated scenario
+     * (see {@code parsing-requests} in application.yaml).
+     * <ol>
+     *     <li>Every instrument of a batch is handled once, even if several requests ask for it, and all of them get its
+     *     result.</li>
+     *     <li>Instruments with a snapshot of the current window are answered first: their data is in the database.</li>
+     *     <li>The others are parsed one after another, and each is answered as soon as it is parsed. Their requests to
+     *     MOEX wait in one queue and are repeated if they fail, see {@link MoexIssRequests}.</li>
+     * </ol>
+     * Every request is answered, even a failed one, so the risk service never waits for a result forever. Parsing makes
+     * blocking HTTP and database calls, so it runs on a worker thread, one batch at a time.
      */
     @Incoming("parsing-requests")
     @Blocking
-    public void consumeParsingRequest(ParsingRequest parsingRequest) {
-        if (parsingRequest == null) {
-            log.atWarn().setMessage("Empty or malformed parsing request is skipped").log();
+    public void consumeParsingRequests(List<ParsingRequest> parsingRequests) {
+        long startedAt = System.nanoTime();
+        Map<String, List<ParsingRequest>> requestsByCode = groupByInstrument(parsingRequests);
+        if (requestsByCode.isEmpty()) {
             return;
         }
 
         log.atInfo()
-                .setMessage("Request for parsing is received")
-                .addKeyValue("parsingRequest", parsingRequest)
+                .setMessage("Parsing requests are received")
+                .addKeyValue("instruments", requestsByCode.keySet())
+                .addKeyValue("parsingRequests", parsingRequests)
                 .log();
 
-        kafkaProducerService.sendParsingResult(parse(parsingRequest));
-    }
+        Map<String, List<ParsingRequest>> toParse = new LinkedHashMap<>();
+        requestsByCode.forEach((code, requests) -> findSnapshotOfCurrentWindow(code).ifPresentOrElse(
+                snapshot -> requests.forEach(
+                        request -> kafkaProducerService.sendParsingResult(ParsingResult.success(request, snapshot))
+                ),
+                () -> toParse.put(code, requests)
+        ));
 
-    private ParsingResult parse(ParsingRequest parsingRequest) {
-        if (parsingRequest.isin() == null || parsingRequest.isin().isBlank()) {
-            return ParsingResult.failure(parsingRequest, "ISIN is empty");
+        int failed = 0;
+        for (Map.Entry<String, List<ParsingRequest>> instrument : toParse.entrySet()) {
+            List<ParsingResult> results = parse(instrument.getKey(), instrument.getValue());
+            results.forEach(kafkaProducerService::sendParsingResult);
+
+            if (results.getFirst().status() == ParsingResult.Status.FAILED) {
+                failed++;
+            }
         }
 
+        log.atInfo()
+                .setMessage("Parsing requests are answered")
+                .addKeyValue("instruments", requestsByCode.size())
+                .addKeyValue("reused", requestsByCode.size() - toParse.size())
+                .addKeyValue("parsed", toParse.size() - failed)
+                .addKeyValue("failed", failed)
+                .addKeyValue("durationMs", (System.nanoTime() - startedAt) / 1_000_000)
+                .log();
+    }
+
+    /**
+     * Requests without an ISIN are answered at once
+     *
+     * @return requests by the code of their instrument, in the order the instruments come first
+     */
+    private Map<String, List<ParsingRequest>> groupByInstrument(List<ParsingRequest> parsingRequests) {
+        Map<String, List<ParsingRequest>> requestsByCode = new LinkedHashMap<>();
+
+        for (ParsingRequest parsingRequest : parsingRequests) {
+            if (parsingRequest == null) {
+                log.atWarn().setMessage("Empty or malformed parsing request is skipped").log();
+            } else if (parsingRequest.isin() == null || parsingRequest.isin().isBlank()) {
+                kafkaProducerService.sendParsingResult(ParsingResult.failure(parsingRequest, "ISIN is empty"));
+            } else {
+                requestsByCode
+                        .computeIfAbsent(SnapshotService.normalizeCode(parsingRequest.isin()), code -> new ArrayList<>())
+                        .add(parsingRequest);
+            }
+        }
+
+        return requestsByCode;
+    }
+
+    /**
+     * @return empty also if the database fails: the instrument is then parsed, and a repeated failure is answered
+     */
+    private Optional<InstrumentSnapshotDto> findSnapshotOfCurrentWindow(String code) {
         try {
-            return ParsingResult.success(parsingRequest, snapshotService.getOrCreateSnapshot(parsingRequest.isin()));
-        } catch (ParsingException e) {
+            return snapshotService.findSnapshotOfCurrentWindow(code);
+        } catch (RuntimeException e) {
             log.atWarn()
-                    .setMessage("Instrument cannot be parsed")
-                    .addKeyValue("isin", parsingRequest.isin())
+                    .setMessage("Snapshot of the current window cannot be looked up, the instrument is parsed")
+                    .addKeyValue("isin", code)
                     .addKeyValue("error", e.getMessage())
                     .log();
 
-            return ParsingResult.failure(parsingRequest, e.getMessage());
+            return Optional.empty();
+        }
+    }
+
+    /**
+     * @return results of the requests of the instrument, in their order
+     */
+    private List<ParsingResult> parse(String code, List<ParsingRequest> requests) {
+        try {
+            InstrumentSnapshotDto snapshot = snapshotService.getOrCreateSnapshot(code);
+
+            return requests.stream().map(request -> ParsingResult.success(request, snapshot)).toList();
+        } catch (ParsingException e) {
+            log.atWarn()
+                    .setMessage("Instrument cannot be parsed")
+                    .addKeyValue("isin", code)
+                    .addKeyValue("error", e.getMessage())
+                    .log();
+
+            return requests.stream().map(request -> ParsingResult.failure(request, e.getMessage())).toList();
         } catch (RuntimeException e) {
             log.atError()
                     .setMessage("Unexpected error while parsing an instrument")
-                    .addKeyValue("isin", parsingRequest.isin())
+                    .addKeyValue("isin", code)
                     .setCause(e)
                     .log();
 
-            return ParsingResult.failure(parsingRequest, "Unexpected error of the parsing service: " + e.getMessage());
+            String error = "Unexpected error of the parsing service: " + e.getMessage();
+            return requests.stream().map(request -> ParsingResult.failure(request, error)).toList();
         }
     }
 }

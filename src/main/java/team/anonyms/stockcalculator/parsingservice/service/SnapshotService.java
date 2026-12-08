@@ -30,8 +30,9 @@ import java.util.stream.Stream;
  * window (see {@link SnapshotWindow}): a snapshot taken in the current window is reused, so the warm data is
  * returned without requests to MOEX.
  * <p>
- * Requests to MOEX are made outside transactions, so a slow response never holds a database connection. Parsing
- * requests are consumed one at a time, so an instrument is never parsed twice concurrently.
+ * Requests to MOEX are made outside transactions, so a slow response never holds a database connection. Batches of
+ * parsing requests are consumed one at a time, and their instruments are parsed one after another (see
+ * {@link KafkaConsumerService}), so an instrument is never parsed twice concurrently.
  */
 @Slf4j
 @ApplicationScoped
@@ -63,10 +64,21 @@ public class SnapshotService {
     }
 
     /**
-     * @param isin ISIN or MOEX security code
+     * @param isin ISIN or MOEX security code, as the risk service sends it
+     * @return the code snapshots are looked up by: trimmed and in upper case
      */
-    public InstrumentSnapshotDto getOrCreateSnapshot(String isin) {
-        String code = isin.trim().toUpperCase(Locale.ROOT);
+    public static String normalizeCode(String isin) {
+        return isin.trim().toUpperCase(Locale.ROOT);
+    }
+
+    /**
+     * Looks only in the database, without requests to MOEX
+     *
+     * @param isin ISIN or MOEX security code
+     * @return snapshot of the instrument taken in the current window
+     */
+    public Optional<InstrumentSnapshotDto> findSnapshotOfCurrentWindow(String isin) {
+        String code = normalizeCode(isin);
         Instant windowStart = snapshotWindow.startOf(Instant.now());
 
         Optional<InstrumentSnapshotDto> warmSnapshot = QuarkusTransaction.requiringNew().call(
@@ -74,14 +86,24 @@ public class SnapshotService {
                         .findLatestFetchedAfter(code, windowStart)
                         .map(this::toDto)
         );
-        if (warmSnapshot.isPresent()) {
-            log.atInfo()
-                    .setMessage("Snapshot of the current window is reused, the instrument is not parsed")
-                    .addKeyValue("isin", code)
-                    .addKeyValue("snapshotId", warmSnapshot.get().id())
-                    .addKeyValue("fetchedAt", warmSnapshot.get().fetchedAt())
-                    .log();
+        warmSnapshot.ifPresent(snapshot -> log.atInfo()
+                .setMessage("Snapshot of the current window is reused, the instrument is not parsed")
+                .addKeyValue("isin", code)
+                .addKeyValue("snapshotId", snapshot.id())
+                .addKeyValue("fetchedAt", snapshot.fetchedAt())
+                .log());
 
+        return warmSnapshot;
+    }
+
+    /**
+     * @param isin ISIN or MOEX security code
+     */
+    public InstrumentSnapshotDto getOrCreateSnapshot(String isin) {
+        String code = normalizeCode(isin);
+
+        Optional<InstrumentSnapshotDto> warmSnapshot = findSnapshotOfCurrentWindow(code);
+        if (warmSnapshot.isPresent()) {
             return warmSnapshot.get();
         }
 
