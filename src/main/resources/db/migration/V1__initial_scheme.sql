@@ -1,25 +1,21 @@
--- Snapshots are immutable point-in-time copies of MOEX ISS data: every parsing creates new rows.
--- Snapshots are reused within day windows (00:00 - 24:00 GMT+3), so a rate of a source is snapshotted in every window
--- it is used in, even if the source has not set a new rate since the previous one, e.g. on weekends.
 CREATE TABLE currency_snapshots(
     id          UUID        PRIMARY KEY,
-    currency    VARCHAR(3)  NOT NULL,             -- ISO 4217 code, e.g. USD
-    rate_to_rub NUMERIC     NOT NULL,             -- rubles for one unit of the currency
-    source      VARCHAR     NOT NULL,             -- MOEX_INDICATIVE_RATE | MOEX_CETS_TOM
-    relevant_at TIMESTAMPTZ NOT NULL,             -- when the source set the rate
-    fetched_at  TIMESTAMPTZ NOT NULL              -- the window the snapshot is used in
+    currency    VARCHAR(3)  NOT NULL,
+    rate_to_rub NUMERIC     NOT NULL,    -- rubles for one unit of the currency
+    source      VARCHAR     NOT NULL,    -- MOEX_INDICATIVE_RATE | MOEX_CETS_TOM
+    relevant_at TIMESTAMPTZ NOT NULL,
+    fetched_at  TIMESTAMPTZ NOT NULL
 );
 
 CREATE INDEX currency_snapshots_currency_fetched_at_idx ON currency_snapshots (currency, fetched_at DESC);
--- Snapshots of all currencies taken in a window
 CREATE INDEX currency_snapshots_fetched_at_idx ON currency_snapshots (fetched_at);
 
 CREATE TABLE instrument_snapshots(
     id         UUID        PRIMARY KEY,
     type       VARCHAR     NOT NULL,
     isin       VARCHAR     NOT NULL,
-    sec_id     VARCHAR     NOT NULL,              -- MOEX security code, e.g. SU26238RMFS4
-    board_id   VARCHAR     NOT NULL,              -- MOEX board the data was taken from, e.g. TQOB
+    sec_id     VARCHAR     NOT NULL,     -- MOEX security code, e.g. SU26238RMFS4
+    board_id   VARCHAR     NOT NULL,     -- MOEX board the data was taken from, e.g. TQOB
     short_name VARCHAR     NOT NULL,
     name       VARCHAR     NOT NULL,
     source     VARCHAR     NOT NULL,

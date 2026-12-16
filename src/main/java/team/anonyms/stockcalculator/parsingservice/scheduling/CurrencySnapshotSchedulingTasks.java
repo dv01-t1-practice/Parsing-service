@@ -7,8 +7,10 @@ import lombok.extern.slf4j.Slf4j;
 import team.anonyms.stockcalculator.parsingservice.service.CurrencyRateService;
 
 /**
- * Snapshots rates of all currencies when a day window starts: at 00:00 of {@code parsing.snapshot-window-zone}
- * (GMT+3). Calculations of the day take rates from these snapshots instead of parsing MOEX.
+ * Snapshots the rates of all currencies at once when a day window starts: at 00:00 of
+ * {@code parsing.snapshot-window-zone} (GMT+3). Calculations of the day take rates from this snapshot and never parse
+ * MOEX themselves. The snapshot is also taken at startup, e.g. if the service was down at 00:00, and repeated while a
+ * source of MOEX has not answered.
  */
 @Slf4j
 @ApplicationScoped
@@ -23,11 +25,30 @@ public class CurrencySnapshotSchedulingTasks {
             concurrentExecution = Scheduled.ConcurrentExecution.SKIP
     )
     void snapshotAllCurrencies() {
+        snapshot();
+    }
+
+    /**
+     * Runs right after startup, then every {@code parsing.currency-snapshot-retry-interval}; does nothing once the
+     * snapshot of the current window is complete
+     */
+    @Scheduled(
+            identity = "currency-snapshots-completion",
+            every = "${parsing.currency-snapshot-retry-interval:1m}",
+            concurrentExecution = Scheduled.ConcurrentExecution.SKIP
+    )
+    void completeSnapshotOfCurrentWindow() {
+        if (!currencyRateService.isCurrentWindowComplete()) {
+            snapshot();
+        }
+    }
+
+    private void snapshot() {
         try {
             currencyRateService.snapshotAllCurrencies();
         } catch (RuntimeException e) {
             log.atError()
-                    .setMessage("Currencies are not snapshotted, their rates are parsed when calculations need them")
+                    .setMessage("Currencies are not snapshotted, the snapshot is repeated in a minute")
                     .setCause(e)
                     .log();
         }

@@ -1,0 +1,23 @@
+{
+"securities": {
+	"columns": ["SECID", "SHORTNAME", "FACEVALUE", "FACEUNIT", "CURRENCYID", "PREVWAPRICE", "PREVPRICE", "PREVDATE"], 
+	"data": [
+		["AEDRUB_TOD", "AEDRUB_TOD", 1, "AED", "RUB", 25, 25, "2026-12-07"],
+		["AEDRUB_TOM", "AEDRUB_TOM", 1, "AED", "RUB", null, null, "2026-12-07"],
+		["AZNRUB_TOD", "AZNRUB_TOD", 1, "AZN", "RUB", null, null, "2026-12-07"],
+		["AZNRUB_TOM", "AZNRUB_TOM", 1, "AZN", "RUB", null, null, "2026-12-07"],
+		["ZARRUB_TOD", "ZARRUB_TOD", 10, "ZAR", "RUB", null, null, "2026-12-07"],
+		["ZARRUB_TOM", "ZARRUB_TOM", 10, "ZAR", "RUB", null, null, "2026-12-07"]
+	]
+},
+"marketdata": {
+	"columns": ["SECID", "WAPRICE", "LAST", "SYSTIME"], 
+	"data": [
+		["AEDRUB_TOD", null, null, "2026-12-08 19:15:02"],
+		["AEDRUB_TOM", null, null, "2026-12-08 10:15:01"],
+		["AZNRUB_TOD", null, null, "2026-12-08 10:15:01"],
+		["AZNRUB_TOM", null, null, "2026-12-08 10:15:01"],
+		["ZARRUB_TOD", null, null, "2026-12-08 10:15:01"],
+		["ZARRUB_TOM", null, null, "2026-12-08 10:15:01"]
+	]
+}}

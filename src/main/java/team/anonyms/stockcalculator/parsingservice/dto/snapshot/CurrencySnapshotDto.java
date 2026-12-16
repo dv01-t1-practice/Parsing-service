@@ -10,7 +10,7 @@ import java.util.UUID;
  * Rate of a currency to ruble taken from MOEX
  *
  * @param rateToRub rubles for one unit of the currency
- * @param source MOEX_INDICATIVE_RATE or MOEX_CETS_TOM
+ * @param source MOEX_INDICATIVE_RATE, MOEX_CETS_TOM, MOEX_CETS_TOD or MOEX_NEGOTIATED_DEALS
  * @param relevantAt when MOEX set the rate, e.g. at a clearing of the previous day for a snapshot taken at 00:00
  * @param fetchedAt when the rate was taken from MOEX: the snapshot is used in the day window of this moment
  */

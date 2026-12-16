@@ -70,9 +70,15 @@ parsing:
   # Snapshots live in fixed day windows: from 00:00 till 24:00 of this time zone (GMT+3). A snapshot taken in the current
   # window is reused instead of parsing MOEX again, so an instrument or a currency is parsed at most once a day
   snapshot-window-zone: Europe/Moscow
-  # Rates of all currencies to ruble are snapshotted when a window starts. A currency without a snapshot in the current
-  # window, e.g. if the service was down at 00:00, is parsed when a calculation needs it
+  # Rates of all currencies to ruble are snapshotted at once when a window starts. Calculations only read the snapshot
+  # of their window: a currency is never parsed for a calculation
   currency-snapshot-cron: 0 0 0 * * ?
+  # The snapshot is also taken at startup, e.g. if the service was down at 00:00, and repeated at this interval while
+  # a source of MOEX has not answered
+  currency-snapshot-retry-interval: 1m
+  # A calculation that needs a rate before the snapshot of its window is complete, e.g. right after 00:00, waits for it
+  # at most this long
+  currency-snapshot-wait: PT20S
 
 kafka:
   bootstrap:
@@ -106,7 +112,8 @@ mp:
         failure-strategy: ignore
         # A batch is acknowledged when all of its requests are answered. A record unacknowledged longer than this marks
         # the channel as failed and stops consuming, so the limit is above the worst case: if MOEX does not respond,
-        # each of the 10 instruments of a batch fails after 4 attempts of its first request, in about 40 seconds
+        # each of the 10 instruments of a batch fails after 4 attempts of its first request, in about 40 seconds, or
+        # after waiting 20 seconds for each of its two rates if the snapshot of currencies is not complete
         throttled:
           unprocessed-record-max-age:
             ms: 900000

@@ -21,11 +21,21 @@ import java.util.UUID;
 public class CurrencySnapshot {
     public static final String RUB = "RUB";
 
+    /**
+     * Sources in the order of preference: a rate is taken from the first one that has it
+     */
     public enum Source {
         /** MOEX indicative rate, fixed at the intermediate (14:00) and main (19:00) clearings */
         MOEX_INDICATIVE_RATE,
-        /** Weighted average price of {@code <CURRENCY>RUB_TOM} on the MOEX currency market */
-        MOEX_CETS_TOM
+        /** Weighted average price of {@code <CURRENCY>RUB_TOM} in the order book of the MOEX currency market */
+        MOEX_CETS_TOM,
+        /** Price of {@code <CURRENCY>RUB_TOD} in the order book, for a currency whose TOM pair has no price */
+        MOEX_CETS_TOD,
+        /**
+         * Price of negotiated deals (CNGD) of the MOEX currency market, for a currency without a price in the order
+         * book: single deals of two parties, which may be far from the market
+         */
+        MOEX_NEGOTIATED_DEALS
     }
 
     @Id

@@ -10,15 +10,20 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.Currency;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.TreeMap;
 import java.util.function.BinaryOperator;
-import java.util.stream.Collectors;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 /**
@@ -27,13 +32,43 @@ import java.util.stream.Stream;
 @ApplicationScoped
 public class MoexCurrencyRateParser {
     private static final String INDICATIVE_RATE_SUFFIX = "/RUB";
-    private static final String CURRENCY_PAIR_SUFFIX = "RUB_TOM";
+    /**
+     * Short name of a pair that exchanges a currency for rubles, e.g. {@code USDRUB_TOM} of {@code USD000UTSTOM} or
+     * {@code UAHRUB_TOD} of {@code UAH000000TOM}: codes of securities do not follow one pattern, short names do. Swaps
+     * are named otherwise ({@code USD_TODTOM}, {@code USDRUB_TOM1W}): their prices are differences of two rates.
+     */
+    private static final Pattern CURRENCY_PAIR = Pattern.compile("([A-Z]{3})RUB_(TOM|TOD)");
 
     /**
-     * @return the latest indicative rate of the currency, if MOEX publishes it
+     * Board of the MOEX currency market a price is taken from
      */
-    public Optional<CurrencySnapshot> parseIndicativeRate(JsonNode response, String currency, Instant fetchedAt) {
-        return Optional.ofNullable(parseIndicativeRates(response, fetchedAt).get(currency));
+    public enum Board {
+        /**
+         * The order book (CETS)
+         */
+        ORDER_BOOK,
+        /**
+         * Negotiated deals (CNGD): prices of single deals of two parties, which may be far from the market. They are
+         * taken only for currencies without a price in the order book.
+         */
+        NEGOTIATED_DEALS
+    }
+
+    /**
+     * Settlement of a pair, in the order of preference: tomorrow, the main settlement of the market, then today
+     */
+    public enum Settlement {
+        TOM,
+        TOD
+    }
+
+    /**
+     * A pair of the currency market that exchanges a currency for rubles
+     *
+     * @param secId code of the security on MOEX, e.g. {@code USD000UTSTOM}
+     * @param currency ISO 4217 code
+     */
+    public record CurrencyPair(String secId, String currency, Settlement settlement) {
     }
 
     /**
@@ -43,7 +78,7 @@ public class MoexCurrencyRateParser {
         Map<String, CurrencySnapshot> rates = new TreeMap<>();
 
         for (IssTable.Row row : IssTable.of(response, "securities").rows()) {
-            String currency = currencyOf(row.string("secid"), INDICATIVE_RATE_SUFFIX);
+            String currency = currencyOfIndicativeRate(row.string("secid"));
             if (currency == null || !isPositive(row.decimal("rate")) || row.date("tradedate") == null) {
                 continue;
             }
@@ -64,63 +99,95 @@ public class MoexCurrencyRateParser {
     }
 
     /**
-     * Pairs are quoted for {@code FACEVALUE} units of the currency, e.g. 100 KZT, so the price is divided by it
+     * Pairs of a board of the currency market that exchange a currency for rubles. Precious metals are traded on the
+     * board too, but they are not currencies: e.g. GLD is not an ISO 4217 code, so they are skipped.
      *
-     * @return the rate from today's weighted average price, or from the previous day if there are no trades today
+     * @param response the {@code securities} block with {@code SECID}, {@code SHORTNAME}, {@code FACEUNIT} and
+     * {@code CURRENCYID}
      */
-    public Optional<CurrencySnapshot> parseCurrencyPairRate(JsonNode response, String currency, Instant fetchedAt) {
-        Optional<IssTable.Row> securities = IssTable.of(response, "securities").firstRow();
-        if (securities.isEmpty()) {
-            return Optional.empty();
+    public List<CurrencyPair> parseCurrencyPairs(JsonNode response) {
+        List<CurrencyPair> pairs = new ArrayList<>();
+        for (IssTable.Row row : IssTable.of(response, "securities").rows()) {
+            currencyPairOf(row).ifPresent(pairs::add);
         }
 
-        return rateOf(currency, securities.get(), IssTable.of(response, "marketdata").firstRowOrEmpty(), fetchedAt);
+        return pairs;
     }
 
     /**
-     * Takes the rates of {@code <CURRENCY>RUB_TOM} pairs of the currency market board, the same as
-     * {@link #parseCurrencyPairRate} does for one pair. Precious metals are traded on the board too, but they are not
-     * currencies: e.g. GLD is not an ISO 4217 code, so they are skipped.
+     * Takes the rate of every currency with a price on the board: of its TOM pair, or of its TOD pair if TOM has no
+     * price. A price is today's weighted average price, or the price of the previous trading day if there are no
+     * trades today. Pairs are quoted for {@code FACEVALUE} units of the currency, e.g. 100 KZT, so the price is
+     * divided by it.
      *
-     * @param securitiesResponse the {@code securities} block of the board
-     * @param marketDataResponse the {@code marketdata} block of the board
-     * @return rate of every currency with a price today or on the previous day, by currency
+     * @param responses the {@code securities} and {@code marketdata} blocks of pairs of the board; the pairs of a board
+     * may be requested in parts
+     * @return rates by currency
      */
     public Map<String, CurrencySnapshot> parseCurrencyPairRates(
-            JsonNode securitiesResponse,
-            JsonNode marketDataResponse,
+            Board board,
+            Collection<JsonNode> responses,
             Instant fetchedAt
     ) {
-        IssTable marketDataTable = IssTable.of(marketDataResponse, "marketdata");
-        Map<String, IssTable.Row> marketDataBySecId = marketDataTable.rows().stream()
-                .filter(row -> row.string("SECID") != null)
-                .collect(Collectors.toMap(row -> row.string("SECID"), row -> row, (first, second) -> first));
-
-        Map<String, CurrencySnapshot> rates = new TreeMap<>();
-        for (IssTable.Row securities : IssTable.of(securitiesResponse, "securities").rows()) {
-            String secId = securities.string("SECID");
-            String currency = currencyOf(secId, CURRENCY_PAIR_SUFFIX);
-
-            if (currency == null
-                    || !currency.equals(securities.string("FACEUNIT"))
-                    || !CurrencySnapshot.RUB.equals(securities.string("CURRENCYID"))
-                    || !isIsoCurrency(currency)) {
-                continue;
+        Map<String, IssTable.Row> marketDataBySecId = new HashMap<>();
+        for (JsonNode response : responses) {
+            for (IssTable.Row row : IssTable.of(response, "marketdata").rows()) {
+                if (row.string("SECID") != null) {
+                    marketDataBySecId.putIfAbsent(row.string("SECID"), row);
+                }
             }
-
-            IssTable.Row marketData = Objects.requireNonNullElseGet(
-                    marketDataBySecId.get(secId),
-                    marketDataTable::emptyRow
-            );
-
-            rateOf(currency, securities, marketData, fetchedAt).ifPresent(rate -> rates.put(currency, rate));
         }
 
+        Map<String, PricedPair> bestPairs = new TreeMap<>();
+        for (JsonNode response : responses) {
+            IssTable securitiesTable = IssTable.of(response, "securities");
+            for (IssTable.Row securities : securitiesTable.rows()) {
+                Optional<CurrencyPair> pair = currencyPairOf(securities);
+                if (pair.isEmpty()) {
+                    continue;
+                }
+
+                IssTable.Row marketData = Objects.requireNonNullElseGet(
+                        marketDataBySecId.get(pair.get().secId()),
+                        securitiesTable::emptyRow
+                );
+                rateOf(board, pair.get(), securities, marketData, fetchedAt).ifPresent(rate -> bestPairs.merge(
+                        pair.get().currency(),
+                        new PricedPair(pair.get(), rate),
+                        BinaryOperator.minBy(Comparator.comparing(priced -> priced.pair().settlement()))
+                ));
+            }
+        }
+
+        Map<String, CurrencySnapshot> rates = new TreeMap<>();
+        bestPairs.forEach((currency, priced) -> rates.put(currency, priced.rate()));
         return rates;
     }
 
+    private static Optional<CurrencyPair> currencyPairOf(IssTable.Row row) {
+        String shortName = row.string("SHORTNAME");
+        if (shortName == null) {
+            return Optional.empty();
+        }
+
+        Matcher matcher = CURRENCY_PAIR.matcher(shortName.toUpperCase(Locale.ROOT));
+        if (!matcher.matches()) {
+            return Optional.empty();
+        }
+
+        String currency = matcher.group(1);
+        if (!currency.equals(row.string("FACEUNIT"))
+                || !CurrencySnapshot.RUB.equals(row.string("CURRENCYID"))
+                || !isIsoCurrency(currency)) {
+            return Optional.empty();
+        }
+
+        return Optional.of(new CurrencyPair(row.string("SECID"), currency, Settlement.valueOf(matcher.group(2))));
+    }
+
     private static Optional<CurrencySnapshot> rateOf(
-            String currency,
+            Board board,
+            CurrencyPair pair,
             IssTable.Row securities,
             IssTable.Row marketData,
             Instant fetchedAt
@@ -148,20 +215,30 @@ public class MoexCurrencyRateParser {
                 : toInstant(atEndOfDay(securities.date("PREVDATE")), fetchedAt);
 
         return Optional.of(CurrencySnapshot.builder()
-                .currency(currency)
+                .currency(pair.currency())
                 .rateToRub(price.divide(units, MathContext.DECIMAL64).stripTrailingZeros())
-                .source(CurrencySnapshot.Source.MOEX_CETS_TOM)
+                .source(sourceOf(board, pair.settlement()))
                 .relevantAt(relevantAt)
                 .fetchedAt(fetchedAt)
                 .build());
     }
 
+    private static CurrencySnapshot.Source sourceOf(Board board, Settlement settlement) {
+        if (board == Board.NEGOTIATED_DEALS) {
+            return CurrencySnapshot.Source.MOEX_NEGOTIATED_DEALS;
+        }
+
+        return settlement == Settlement.TOM
+                ? CurrencySnapshot.Source.MOEX_CETS_TOM
+                : CurrencySnapshot.Source.MOEX_CETS_TOD;
+    }
+
     /**
-     * @return e.g. USD for {@code USD/RUB} or {@code USDRUB_TOM}; {@code null} if the code is not of a pair to ruble
+     * @return e.g. USD for {@code USD/RUB}; {@code null} if the code is not of a rate to ruble
      */
-    private static String currencyOf(String secId, String suffix) {
-        if (secId == null || secId.length() != 3 + suffix.length()
-                || !secId.toUpperCase(Locale.ROOT).endsWith(suffix)) {
+    private static String currencyOfIndicativeRate(String secId) {
+        if (secId == null || secId.length() != 3 + INDICATIVE_RATE_SUFFIX.length()
+                || !secId.toUpperCase(Locale.ROOT).endsWith(INDICATIVE_RATE_SUFFIX)) {
             return null;
         }
 
@@ -192,5 +269,8 @@ public class MoexCurrencyRateParser {
 
     private static boolean isPositive(BigDecimal value) {
         return value != null && value.signum() > 0;
+    }
+
+    private record PricedPair(CurrencyPair pair, CurrencySnapshot rate) {
     }
 }

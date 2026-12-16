@@ -25,7 +25,7 @@ public class CurrencySnapshotController {
 
     /**
      * Returns snapshots of exchange rates taken in a day window: from 00:00 till 24:00 GMT+3. Rates of all currencies
-     * are snapshotted at 00:00; a rate is snapshotted later in the day if a calculation needs it before.
+     * are snapshotted together at 00:00, or later if the service was down or MOEX did not answer then.
      *
      * @param date day of the window, yyyy-MM-dd; today if absent
      * @param currency ISO 4217 code, e.g. USD; every currency if absent
