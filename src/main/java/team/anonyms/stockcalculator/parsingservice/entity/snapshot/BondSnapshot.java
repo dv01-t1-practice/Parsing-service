@@ -15,6 +15,9 @@ import java.util.UUID;
  * Pure market data of a bond as published by MOEX ISS. Nothing here is calculated:
  * dirty price, fair value, modified duration, convexity and DV01 are calculated by the risk service.
  * <p>
+ * Market data is of the end of the last trading day before the day window the snapshot is taken in, the same moment
+ * rates of currencies are snapshotted at (00:00 of the window).
+ * <p>
  * Price and coupons are in {@link #faceCurrency}, but accrued interest is in {@link #settlementCurrency}.
  * They differ e.g. for CNY or USD bonds settled in rubles, so both rates to ruble are referenced.
  */
@@ -35,25 +38,17 @@ public class BondSnapshot extends InstrumentDetails {
     }
 
     /**
-     * MOEX field the clean price was taken from, ordered by priority
+     * MOEX field of the results of the trading day the clean price was taken from, ordered by priority
      */
     public enum PriceSource {
-        /** Price MOEX used to calculate effective yield and duration ({@code marketdata_yields.PRICE}) */
-        MARKETDATA_YIELDS_PRICE,
-        /** Last trade price, with yield and duration at it */
-        LAST,
-        /** Current price */
-        LCURRENTPRICE,
-        /** Market price of the current day */
-        MARKETPRICETODAY,
-        /** Market price of the previous trading day */
-        MARKETPRICE,
-        /** Weighted average price of the previous trading day, with yield at it */
-        PREVWAPRICE,
-        /** Last trade price of the previous trading day */
-        PREVPRICE,
-        /** Official closing price of the previous trading day */
-        PREVLEGALCLOSEPRICE
+        /** Official closing price */
+        LEGALCLOSEPRICE,
+        /** Weighted average price, with yield at it */
+        WAPRICE,
+        /** Last trade price, with yield at it */
+        CLOSE,
+        /** Market price (3) */
+        MARKETPRICE3
     }
 
     @Id
@@ -64,10 +59,14 @@ public class BondSnapshot extends InstrumentDetails {
     @JoinColumn(name = "instrument_snapshot_id")
     private InstrumentSnapshot instrumentSnapshot;
 
+    /**
+     * Trading day the market data is of
+     */
     private LocalDate tradeDate;
 
     /**
-     * Cash flows paid after this date belong to a buyer of the bond
+     * Cash flows paid after this date belong to a buyer of the bond. It is the trading day: accrued interest of the day
+     * is accrued up to it.
      */
     @NotNull
     private LocalDate settleDate;
@@ -139,7 +138,9 @@ public class BondSnapshot extends InstrumentDetails {
     private BigDecimal effectiveYield;
 
     /**
-     * Macaulay duration at {@link #cleanPrice}, days. {@code null} if MOEX has not calculated it for the price.
+     * Macaulay duration at {@link #cleanPrice}, days. {@code null} if MOEX has not calculated it for the price: MOEX does
+     * not tell the price the duration of a trading day is calculated at, so it is {@code null} for snapshots of
+     * trading days.
      */
     private Integer durationDays;
 

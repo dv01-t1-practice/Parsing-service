@@ -14,12 +14,16 @@ import java.time.Instant;
 import java.time.LocalDate;
 
 /**
- * Parses instruments from MOEX ISS:
+ * Parses instruments from MOEX ISS as of the end of the last trading day before the current day window: rates of
+ * currencies are snapshotted at the start of the window (00:00), so a calculation takes prices and rates of the same
+ * moment. Requests:
  * <ol>
  *     <li>{@code /iss/securities.json?q={isin}}: MOEX security code by ISIN;</li>
  *     <li>{@code /iss/securities/{secId}.json}: description and the primary board;</li>
- *     <li>{@code /iss/engines/stock/markets/bonds/boards/{board}/securities/{secId}.json}: price, accrued interest,
- *     yield and duration;</li>
+ *     <li>{@code /iss/engines/stock/markets/bonds/boards/{board}/securities/{secId}.json}: static data of the bond
+ *     and the date its yield is calculated to;</li>
+ *     <li>{@code /iss/history/engines/stock/markets/bonds/boards/{board}/securities/{secId}.json}: results of the
+ *     last trading days: price, yield, accrued interest and face value;</li>
  *     <li>{@code /iss/securities/{secId}/bondization.json}: future coupons, amortizations and offers.</li>
  * </ol>
  */
@@ -30,17 +34,20 @@ public class ParsingService {
     private final MoexIssRequests moexIssRequests;
     private final MoexAuthenticator moexAuthenticator;
     private final MoexBondParser moexBondParser;
+    private final SnapshotWindow snapshotWindow;
 
     public ParsingService(
             @RestClient MoexIssClient moexIssClient,
             MoexIssRequests moexIssRequests,
             MoexAuthenticator moexAuthenticator,
-            MoexBondParser moexBondParser
+            MoexBondParser moexBondParser,
+            SnapshotWindow snapshotWindow
     ) {
         this.moexIssClient = moexIssClient;
         this.moexIssRequests = moexIssRequests;
         this.moexAuthenticator = moexAuthenticator;
         this.moexBondParser = moexBondParser;
+        this.snapshotWindow = snapshotWindow;
     }
 
     /**
@@ -51,6 +58,7 @@ public class ParsingService {
     public MoexBondParser.ParsedBond parseBond(String code) {
         moexAuthenticator.refreshIfNeeded();
         Instant fetchedAt = Instant.now();
+        LocalDate dayBeforeWindow = snapshotWindow.dateOf(fetchedAt).minusDays(1);
 
         MoexBondParser.IssSecurity security = moexBondParser.findSecurity(
                 moexIssRequests.execute(
@@ -88,18 +96,34 @@ public class ParsingService {
                         security.secId(),
                         MoexIssClient.BOARD_SECURITY_BLOCKS,
                         MoexIssClient.BOARD_SECURITY_COLUMNS,
-                        MoexIssClient.BOARD_MARKETDATA_COLUMNS,
-                        MoexIssClient.BOARD_MARKETDATA_YIELDS_COLUMNS,
-                        MoexIssClient.BOARD_DATAVERSION_COLUMNS
+                        MoexIssClient.BOARD_MARKETDATA_YIELDS_COLUMNS
                 )
         );
 
-        // Payments up to the settle date are filtered out by the parser; today is never after the settle date
+        MoexBondParser.EndOfDay endOfDay = moexBondParser.parseEndOfDay(
+                moexIssRequests.execute(
+                        "history; secId=" + security.secId() + "; board=" + securityInfo.boardId()
+                                + "; till=" + dayBeforeWindow,
+                        () -> moexIssClient.history(
+                                securityInfo.engine(),
+                                securityInfo.market(),
+                                securityInfo.boardId(),
+                                security.secId(),
+                                dayBeforeWindow.toString(),
+                                MoexIssClient.HISTORY_BLOCKS,
+                                MoexIssClient.HISTORY_COLUMNS
+                        )
+                ),
+                security,
+                securityInfo
+        );
+
+        // Payments up to the settle date are filtered out by the parser; the trading day is the settle date
         JsonNode bondization = moexIssRequests.execute(
                 "bondization; secId=" + security.secId(),
                 () -> moexIssClient.bondization(
                         security.secId(),
-                        LocalDate.ofInstant(fetchedAt, MoexBondParser.MOSCOW).toString(),
+                        endOfDay.tradeDate().toString(),
                         MoexIssClient.BONDIZATION_BLOCKS,
                         MoexIssClient.COUPONS_COLUMNS,
                         MoexIssClient.AMORTIZATIONS_COLUMNS,
@@ -111,6 +135,7 @@ public class ParsingService {
                 security,
                 securityInfo,
                 board,
+                endOfDay,
                 bondization,
                 fetchedAt
         );
@@ -120,6 +145,7 @@ public class ParsingService {
                 .addKeyValue("isin", parsedBond.instrumentSnapshot().getIsin())
                 .addKeyValue("secId", security.secId())
                 .addKeyValue("board", securityInfo.boardId())
+                .addKeyValue("tradeDate", endOfDay.tradeDate())
                 .addKeyValue("cleanPrice", parsedBond.bondSnapshot().getCleanPrice())
                 .addKeyValue("priceSource", parsedBond.bondSnapshot().getPriceSource())
                 .addKeyValue("cashFlows", parsedBond.bondSnapshot().getCashFlows().size())

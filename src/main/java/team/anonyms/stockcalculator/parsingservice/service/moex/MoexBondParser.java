@@ -19,7 +19,7 @@ import java.util.function.Function;
 
 /**
  * Converts MOEX ISS responses into snapshot entities (not persisted yet). It copies values as they are and only
- * chooses which of them to take, e.g. the price when there are no trades today. It never calculates them.
+ * chooses which of them to take, e.g. the price when a trading day has no closing price. It never calculates them.
  */
 @ApplicationScoped
 public class MoexBondParser {
@@ -54,12 +54,24 @@ public class MoexBondParser {
     public record ParsedBond(InstrumentSnapshot instrumentSnapshot, BondSnapshot bondSnapshot) {
     }
 
-    private record Quote(
-            BigDecimal price,
-            BondSnapshot.PriceSource source,
+    /**
+     * Results of a trading day of a bond: the price at the end of the day, and accrued interest and face value of one
+     * bond on the day
+     *
+     * @param accruedInterest in settlement currency; {@code null} if MOEX has not published it
+     * @param faceValue {@code null} if MOEX has not published it
+     */
+    public record EndOfDay(
+            LocalDate tradeDate,
+            BigDecimal cleanPrice,
+            BondSnapshot.PriceSource priceSource,
             BigDecimal effectiveYield,
-            Integer durationDays
+            BigDecimal accruedInterest,
+            BigDecimal faceValue
     ) {
+    }
+
+    private record Quote(BigDecimal price, BondSnapshot.PriceSource source, BigDecimal effectiveYield) {
     }
 
     /**
@@ -120,14 +132,44 @@ public class MoexBondParser {
     }
 
     /**
+     * @param historyResponse response of
+     * {@code /iss/history/engines/stock/markets/bonds/boards/{board}/securities/{secId}}
+     * @return results of the latest trading day of the response that has a price
+     * @throws MarketDataUnavailableException if no trading day of the response has a price of the bond
+     */
+    public EndOfDay parseEndOfDay(JsonNode historyResponse, IssSecurity security, SecurityInfo securityInfo) {
+        return IssTable.of(historyResponse, "history").rows().stream()
+                .filter(row -> row.date("TRADEDATE") != null)
+                .sorted(Comparator.comparing((IssTable.Row row) -> row.date("TRADEDATE")).reversed())
+                .flatMap(row -> chooseQuote(row).map(quote -> new EndOfDay(
+                        row.date("TRADEDATE"),
+                        quote.price(),
+                        quote.source(),
+                        quote.effectiveYield(),
+                        row.decimal("ACCINT"),
+                        positiveOrNull(row.decimal("FACEVALUE"))
+                )).stream())
+                .findFirst()
+                .orElseThrow(() -> new MarketDataUnavailableException(
+                        "MOEX has no price of the bond at the end of a trading day; isin=" + security.isin()
+                                + "; board=" + securityInfo.boardId()
+                ));
+    }
+
+    /**
+     * The snapshot is taken as of the end of the trading day: its price, accrued interest and face value are of the
+     * day, and only cash flows paid after it are kept
+     *
      * @param boardResponse response of {@code /iss/engines/stock/markets/bonds/boards/{board}/securities/{secId}}
+     * @param endOfDay results of the trading day, see {@link #parseEndOfDay}
      * @param bondizationResponse response of {@code /iss/securities/{secId}/bondization}
-     * @throws MarketDataUnavailableException if MOEX has no price or face value of the bond
+     * @throws MarketDataUnavailableException if MOEX has no data or face value of the bond
      */
     public ParsedBond parseBond(
             IssSecurity security,
             SecurityInfo securityInfo,
             JsonNode boardResponse,
+            EndOfDay endOfDay,
             JsonNode bondizationResponse,
             Instant fetchedAt
     ) {
@@ -143,29 +185,16 @@ public class MoexBondParser {
                                 + "; board=" + securityInfo.boardId()
                 )
         );
-        IssTable.Row marketData = IssTable.of(boardResponse, "marketdata").firstRowOrEmpty();
         IssTable.Row marketDataYields = IssTable.of(boardResponse, "marketdata_yields").firstRowOrEmpty();
-        IssTable.Row dataVersion = IssTable.of(boardResponse, "dataversion").firstRowOrEmpty();
         Map<String, String> description = securityInfo.description();
 
-        LocalDate settleDate = Objects.requireNonNullElseGet(
-                securities.date("SETTLEDATE"),
-                () -> LocalDate.ofInstant(fetchedAt, MOSCOW)
-        );
+        // Accrued interest of a trading day is accrued up to the day itself
+        LocalDate settleDate = endOfDay.tradeDate();
 
-        BigDecimal faceValue = firstPositive(
-                securities.decimal("FACEVALUEONSETTLEDATE"),
-                securities.decimal("FACEVALUE")
-        );
+        BigDecimal faceValue = firstPositive(endOfDay.faceValue(), securities.decimal("FACEVALUE"));
         if (faceValue == null) {
             throw new MarketDataUnavailableException("MOEX has no face value of the bond; isin=" + security.isin());
         }
-
-        Quote quote = chooseQuote(securities, marketData, marketDataYields).orElseThrow(
-                () -> new MarketDataUnavailableException(
-                        "MOEX has no price of the bond; isin=" + security.isin() + "; board=" + securityInfo.boardId()
-                )
-        );
 
         String faceCurrency = normalizeCurrency(
                 Objects.requireNonNullElse(securities.string("FACEUNIT"), description.get("FACEUNIT"))
@@ -193,10 +222,7 @@ public class MoexBondParser {
 
         BondSnapshot bondSnapshot = BondSnapshot.builder()
                 .instrumentSnapshot(instrumentSnapshot)
-                .tradeDate(firstNonNull(
-                        dataVersion.date("trade_date"),
-                        marketData.date("SYSTIME")
-                ))
+                .tradeDate(endOfDay.tradeDate())
                 .settleDate(settleDate)
                 .maturityDate(securities.date("MATDATE"))
                 .offerDate(securities.date("OFFERDATE"))
@@ -205,11 +231,10 @@ public class MoexBondParser {
                 .faceValue(faceValue)
                 .initialFaceValue(decimal(description.get("INITIALFACEVALUE")))
                 .lotSize(Objects.requireNonNullElse(securities.integer("LOTSIZE"), 1))
-                .cleanPrice(quote.price())
-                .priceSource(quote.source())
-                .accruedInterest(Objects.requireNonNullElse(securities.decimal("ACCRUEDINT"), BigDecimal.ZERO))
-                .effectiveYield(quote.effectiveYield())
-                .durationDays(quote.durationDays())
+                .cleanPrice(endOfDay.cleanPrice())
+                .priceSource(endOfDay.priceSource())
+                .accruedInterest(Objects.requireNonNullElse(endOfDay.accruedInterest(), BigDecimal.ZERO))
+                .effectiveYield(endOfDay.effectiveYield())
                 .yieldDate(marketDataYields.date("YIELDDATE"))
                 .yieldDateType(marketDataYields.string("YIELDDATETYPE"))
                 .couponType(couponType(cashFlows))
@@ -241,48 +266,25 @@ public class MoexBondParser {
     }
 
     /**
-     * Yield and duration are taken only together with the price they were calculated at.
-     * ISS reports 0 instead of null when it has not calculated them.
+     * The official closing price is preferred: it is the price of the end of the day, and MOEX publishes it even for a
+     * day without trades. Yield is taken only together with the price it was calculated at; the duration of a trading
+     * day is never taken, MOEX does not tell the price it is calculated at. The risk service calculates the missing
+     * ones. ISS reports 0 instead of null when it has not calculated a yield.
      */
-    private static Optional<Quote> chooseQuote(
-            IssTable.Row securities,
-            IssTable.Row marketData,
-            IssTable.Row marketDataYields
-    ) {
+    private static Optional<Quote> chooseQuote(IssTable.Row history) {
         List<Quote> candidates = List.of(
+                new Quote(history.decimal("LEGALCLOSEPRICE"), BondSnapshot.PriceSource.LEGALCLOSEPRICE, null),
                 new Quote(
-                        marketDataYields.decimal("PRICE"),
-                        BondSnapshot.PriceSource.MARKETDATA_YIELDS_PRICE,
-                        nonZeroOrNull(marketDataYields.decimal("EFFECTIVEYIELD")),
-                        positiveOrNull(marketDataYields.integer("DURATION"))
+                        history.decimal("WAPRICE"),
+                        BondSnapshot.PriceSource.WAPRICE,
+                        nonZeroOrNull(history.decimal("YIELDATWAP"))
                 ),
                 new Quote(
-                        marketData.decimal("LAST"),
-                        BondSnapshot.PriceSource.LAST,
-                        nonZeroOrNull(marketData.decimal("YIELD")),
-                        positiveOrNull(marketData.integer("DURATION"))
+                        history.decimal("CLOSE"),
+                        BondSnapshot.PriceSource.CLOSE,
+                        nonZeroOrNull(history.decimal("YIELDCLOSE"))
                 ),
-                new Quote(marketData.decimal("LCURRENTPRICE"), BondSnapshot.PriceSource.LCURRENTPRICE, null, null),
-                new Quote(
-                        marketData.decimal("MARKETPRICETODAY"),
-                        BondSnapshot.PriceSource.MARKETPRICETODAY,
-                        null,
-                        null
-                ),
-                new Quote(marketData.decimal("MARKETPRICE"), BondSnapshot.PriceSource.MARKETPRICE, null, null),
-                new Quote(
-                        securities.decimal("PREVWAPRICE"),
-                        BondSnapshot.PriceSource.PREVWAPRICE,
-                        nonZeroOrNull(securities.decimal("YIELDATPREVWAPRICE")),
-                        null
-                ),
-                new Quote(securities.decimal("PREVPRICE"), BondSnapshot.PriceSource.PREVPRICE, null, null),
-                new Quote(
-                        securities.decimal("PREVLEGALCLOSEPRICE"),
-                        BondSnapshot.PriceSource.PREVLEGALCLOSEPRICE,
-                        null,
-                        null
-                )
+                new Quote(history.decimal("MARKETPRICE3"), BondSnapshot.PriceSource.MARKETPRICE3, null)
         );
 
         return candidates.stream().filter(quote -> isPositive(quote.price())).findFirst();
@@ -357,6 +359,10 @@ public class MoexBondParser {
 
     private static BigDecimal nonZeroOrNull(BigDecimal value) {
         return value == null || value.signum() == 0 ? null : value;
+    }
+
+    private static BigDecimal positiveOrNull(BigDecimal value) {
+        return isPositive(value) ? value : null;
     }
 
     private static Integer positiveOrNull(Integer value) {

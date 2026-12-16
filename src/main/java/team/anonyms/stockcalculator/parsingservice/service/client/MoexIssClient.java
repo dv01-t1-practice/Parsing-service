@@ -27,13 +27,13 @@ public interface MoexIssClient {
     String DESCRIPTION_COLUMNS = "name,value";
     String BOARDS_COLUMNS = "boardid,market,engine,is_primary,is_traded";
 
-    String BOARD_SECURITY_BLOCKS = "securities,marketdata,marketdata_yields,dataversion";
-    String BOARD_SECURITY_COLUMNS = "SECID,BOARDID,SHORTNAME,SECNAME,ISIN,FACEUNIT,CURRENCYID,FACEVALUE," +
-            "FACEVALUEONSETTLEDATE,LOTSIZE,ACCRUEDINT,COUPONVALUE,COUPONPERCENT,COUPONPERIOD,NEXTCOUPON,MATDATE," +
-            "OFFERDATE,SETTLEDATE,PREVPRICE,PREVWAPRICE,PREVLEGALCLOSEPRICE,YIELDATPREVWAPRICE";
-    String BOARD_MARKETDATA_COLUMNS = "LAST,LCURRENTPRICE,MARKETPRICETODAY,MARKETPRICE,YIELD,DURATION,SYSTIME";
-    String BOARD_MARKETDATA_YIELDS_COLUMNS = "PRICE,YIELDDATE,YIELDDATETYPE,EFFECTIVEYIELD,DURATION";
-    String BOARD_DATAVERSION_COLUMNS = "trade_date";
+    String BOARD_SECURITY_BLOCKS = "securities,marketdata_yields";
+    String BOARD_SECURITY_COLUMNS = "SECID,BOARDID,SHORTNAME,SECNAME,ISIN,FACEUNIT,CURRENCYID,FACEVALUE,LOTSIZE," +
+            "COUPONVALUE,COUPONPERCENT,COUPONPERIOD,NEXTCOUPON,MATDATE,OFFERDATE";
+    String BOARD_MARKETDATA_YIELDS_COLUMNS = "YIELDDATE,YIELDDATETYPE";
+
+    String HISTORY_BLOCKS = "history";
+    String HISTORY_COLUMNS = "TRADEDATE,LEGALCLOSEPRICE,WAPRICE,YIELDATWAP,CLOSE,YIELDCLOSE,MARKETPRICE3,ACCINT,FACEVALUE";
 
     String BONDIZATION_BLOCKS = "coupons,amortizations,offers";
     String COUPONS_COLUMNS = "coupondate,startdate,facevalue,value,valueprc";
@@ -91,9 +91,25 @@ public interface MoexIssClient {
             @RestPath("secId") String secId,
             @RestQuery("iss.only") String blocks,
             @RestQuery("securities.columns") String securitiesColumns,
-            @RestQuery("marketdata.columns") String marketDataColumns,
-            @RestQuery("marketdata_yields.columns") String marketDataYieldsColumns,
-            @RestQuery("dataversion.columns") String dataVersionColumns
+            @RestQuery("marketdata_yields.columns") String marketDataYieldsColumns
+    );
+
+    /**
+     * Results of the last trading days of a security on a board, up to {@code till} (yyyy-MM-dd), the latest first.
+     * A trading day has results even without trades, e.g. the official closing price.
+     */
+    @GET
+    @Path("/iss/history/engines/{engine}/markets/{market}/boards/{boardId}/securities/{secId}.json")
+    @ClientQueryParam(name = "sort_order", value = "desc")
+    @ClientQueryParam(name = "limit", value = "10")
+    Uni<JsonNode> history(
+            @RestPath("engine") String engine,
+            @RestPath("market") String market,
+            @RestPath("boardId") String boardId,
+            @RestPath("secId") String secId,
+            @RestQuery("till") String till,
+            @RestQuery("iss.only") String blocks,
+            @RestQuery("history.columns") String columns
     );
 
     /**
