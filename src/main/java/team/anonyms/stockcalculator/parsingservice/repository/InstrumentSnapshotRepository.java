@@ -22,4 +22,12 @@ public class InstrumentSnapshotRepository implements PanacheRepositoryBase<Instr
                 fetchedAfter
         ).firstResultOptional();
     }
+
+    /**
+     * @param code ISIN or MOEX security code
+     * @return the latest snapshot of the instrument, of any day window
+     */
+    public Optional<InstrumentSnapshot> findLatest(String code) {
+        return find("isin = ?1 or secId = ?1", Sort.descending("fetchedAt"), code).firstResultOptional();
+    }
 }

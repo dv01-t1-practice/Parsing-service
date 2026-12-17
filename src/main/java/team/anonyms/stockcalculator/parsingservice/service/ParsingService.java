@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.enterprise.context.ApplicationScoped;
 import lombok.extern.slf4j.Slf4j;
 import org.eclipse.microprofile.rest.client.inject.RestClient;
+import team.anonyms.stockcalculator.parsingservice.exception.InstrumentNotFoundException;
 import team.anonyms.stockcalculator.parsingservice.exception.UnsupportedInstrumentException;
 import team.anonyms.stockcalculator.parsingservice.service.client.MoexIssClient;
 import team.anonyms.stockcalculator.parsingservice.service.moex.MoexAuthenticator;
@@ -50,6 +51,23 @@ public class ParsingService {
         this.snapshotWindow = snapshotWindow;
     }
 
+    private record FoundBond(MoexBondParser.IssSecurity security, MoexBondParser.SecurityInfo securityInfo) {
+    }
+
+    /**
+     * Finds a bond on MOEX without its market data: only the first two requests of {@link #parseBond(String)} are
+     * made. Makes blocking requests, so it must not be invoked from an I/O thread.
+     *
+     * @param code ISIN or MOEX security code
+     * @throws InstrumentNotFoundException if MOEX has no instrument with the code
+     * @throws UnsupportedInstrumentException if the instrument is not a bond
+     */
+    public MoexBondParser.IssSecurity findBond(String code) {
+        moexAuthenticator.refreshIfNeeded();
+
+        return findBondOnMoex(code).security();
+    }
+
     /**
      * Makes blocking requests, so it must not be invoked from an I/O thread
      *
@@ -60,32 +78,9 @@ public class ParsingService {
         Instant fetchedAt = Instant.now();
         LocalDate dayBeforeWindow = snapshotWindow.dateOf(fetchedAt).minusDays(1);
 
-        MoexBondParser.IssSecurity security = moexBondParser.findSecurity(
-                moexIssRequests.execute(
-                        "search; isin=" + code,
-                        () -> moexIssClient.searchSecurities(code, MoexIssClient.SEARCH_COLUMNS)
-                ),
-                code
-        );
-
-        MoexBondParser.SecurityInfo securityInfo = moexBondParser.parseSecurityInfo(
-                moexIssRequests.execute(
-                        "security; secId=" + security.secId(),
-                        () -> moexIssClient.security(
-                                security.secId(),
-                                MoexIssClient.SECURITY_BLOCKS,
-                                MoexIssClient.DESCRIPTION_COLUMNS,
-                                MoexIssClient.BOARDS_COLUMNS
-                        )
-                ),
-                security
-        );
-
-        if (!securityInfo.isBond()) {
-            throw new UnsupportedInstrumentException(
-                    "Only bonds are supported; isin=" + security.isin() + "; market=" + securityInfo.market()
-            );
-        }
+        FoundBond foundBond = findBondOnMoex(code);
+        MoexBondParser.IssSecurity security = foundBond.security();
+        MoexBondParser.SecurityInfo securityInfo = foundBond.securityInfo();
 
         JsonNode board = moexIssRequests.execute(
                 "board security; secId=" + security.secId() + "; board=" + securityInfo.boardId(),
@@ -152,5 +147,37 @@ public class ParsingService {
                 .log();
 
         return parsedBond;
+    }
+
+    private FoundBond findBondOnMoex(String code) {
+        MoexBondParser.IssSecurity security = moexBondParser.findSecurity(
+                moexIssRequests.execute(
+                        "search; isin=" + code,
+                        () -> moexIssClient.searchSecurities(code, MoexIssClient.SEARCH_COLUMNS)
+                ),
+                code
+        );
+
+        MoexBondParser.SecurityInfo securityInfo = moexBondParser.parseSecurityInfo(
+                moexIssRequests.execute(
+                        "security; secId=" + security.secId(),
+                        () -> moexIssClient.security(
+                                security.secId(),
+                                MoexIssClient.SECURITY_BLOCKS,
+                                MoexIssClient.DESCRIPTION_COLUMNS,
+                                MoexIssClient.BOARDS_COLUMNS
+                        )
+                ),
+                security
+        );
+
+        if (!securityInfo.isBond()) {
+            throw new UnsupportedInstrumentException(
+                    "Instrument with ISIN " + security.isin() + " is not a bond, and only bonds are supported; market="
+                            + securityInfo.market()
+            );
+        }
+
+        return new FoundBond(security, securityInfo);
     }
 }

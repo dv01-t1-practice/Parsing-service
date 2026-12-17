@@ -10,17 +10,21 @@ import org.jboss.resteasy.reactive.ResponseStatus;
 import org.jboss.resteasy.reactive.RestPath;
 import org.jboss.resteasy.reactive.RestQuery;
 import team.anonyms.stockcalculator.parsingservice.dto.snapshot.CurrencySnapshotDto;
+import team.anonyms.stockcalculator.parsingservice.exception.InvalidInputException;
 import team.anonyms.stockcalculator.parsingservice.service.SnapshotService;
 
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 @Slf4j
 @RequiredArgsConstructor
 @Path("/snapshot/currency")
 @Produces(MediaType.APPLICATION_JSON)
 public class CurrencySnapshotController {
+    private static final Pattern CURRENCY_CODE = Pattern.compile("[A-Za-z]{3}");
+
     private final SnapshotService snapshotService;
 
     /**
@@ -42,6 +46,13 @@ public class CurrencySnapshotController {
                 .addKeyValue("date", date)
                 .addKeyValue("currency", currency)
                 .log();
+
+        if (currency != null && !currency.isBlank() && !CURRENCY_CODE.matcher(currency.strip()).matches()) {
+            throw new InvalidInputException(
+                    "Currency must be an ISO 4217 code of 3 letters; currency=" + currency,
+                    "Please, send a code like USD, or no currency to get every one"
+            );
+        }
 
         return snapshotService.getCurrencySnapshotsByDate(date, currency);
     }

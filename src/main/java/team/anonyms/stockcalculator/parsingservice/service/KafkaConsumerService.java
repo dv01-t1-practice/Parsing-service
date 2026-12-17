@@ -10,6 +10,7 @@ import team.anonyms.stockcalculator.parsingservice.dto.kafka.ParsingResult;
 import team.anonyms.stockcalculator.parsingservice.dto.snapshot.InstrumentSnapshotDto;
 import team.anonyms.stockcalculator.parsingservice.exception.ParsingException;
 import team.anonyms.stockcalculator.parsingservice.service.moex.MoexIssRequests;
+import team.anonyms.stockcalculator.parsingservice.validation.Isin;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -81,7 +82,7 @@ public class KafkaConsumerService {
     }
 
     /**
-     * Requests without an ISIN are answered at once
+     * Requests without an ISIN or with a wrong one, e.g. with a typo, are answered at once: MOEX is not asked
      *
      * @return requests by the code of their instrument, in the order the instruments come first
      */
@@ -94,9 +95,14 @@ public class KafkaConsumerService {
             } else if (parsingRequest.isin() == null || parsingRequest.isin().isBlank()) {
                 kafkaProducerService.sendParsingResult(ParsingResult.failure(parsingRequest, "ISIN is empty"));
             } else {
-                requestsByCode
-                        .computeIfAbsent(SnapshotService.normalizeCode(parsingRequest.isin()), code -> new ArrayList<>())
-                        .add(parsingRequest);
+                String code = SnapshotService.normalizeCode(parsingRequest.isin());
+                Optional<String> problem = Isin.findProblem(code);
+
+                if (problem.isPresent()) {
+                    kafkaProducerService.sendParsingResult(ParsingResult.failure(parsingRequest, problem.get()));
+                } else {
+                    requestsByCode.computeIfAbsent(code, ignored -> new ArrayList<>()).add(parsingRequest);
+                }
             }
         }
 

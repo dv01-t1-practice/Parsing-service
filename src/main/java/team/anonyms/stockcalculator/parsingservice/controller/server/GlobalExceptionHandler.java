@@ -10,6 +10,10 @@ import lombok.extern.slf4j.Slf4j;
 import org.jboss.resteasy.reactive.RestResponse;
 import org.jboss.resteasy.reactive.server.ServerExceptionMapper;
 import team.anonyms.stockcalculator.parsingservice.dto.ErrorMessage;
+import team.anonyms.stockcalculator.parsingservice.exception.InstrumentNotFoundException;
+import team.anonyms.stockcalculator.parsingservice.exception.InvalidInputException;
+import team.anonyms.stockcalculator.parsingservice.exception.MarketDataUnavailableException;
+import team.anonyms.stockcalculator.parsingservice.exception.UnsupportedInstrumentException;
 
 import java.util.UUID;
 
@@ -20,6 +24,25 @@ import java.util.UUID;
 @SuppressWarnings(value = {"unused"})
 public class GlobalExceptionHandler {
     private static final String CHECK_API_DOCS = "Please, check the request in the API docs: /q/swagger-ui";
+    /**
+     * JAX-RS has no constant for 422
+     */
+    private static final Response.StatusType UNPROCESSABLE_CONTENT = new Response.StatusType() {
+        @Override
+        public int getStatusCode() {
+            return 422;
+        }
+
+        @Override
+        public Response.Status.Family getFamily() {
+            return Response.Status.Family.CLIENT_ERROR;
+        }
+
+        @Override
+        public String getReasonPhrase() {
+            return "Unprocessable Content";
+        }
+    };
 
     @ServerExceptionMapper(EntityNotFoundException.class)
     public RestResponse<ErrorMessage> handleEntityNotFoundException(EntityNotFoundException e) {
@@ -32,6 +55,61 @@ public class GlobalExceptionHandler {
                 e.getMessage(),
                 "Please, take the snapshot ID from a risk metric calculation result or from an instrument snapshot"
         );
+    }
+
+    /**
+     * Input a user can fix, e.g. an ISIN with a typo
+     */
+    @ServerExceptionMapper(InvalidInputException.class)
+    public RestResponse<ErrorMessage> handleInvalidInputException(InvalidInputException e, HttpServerRequest request) {
+        log.atWarn()
+                .setMessage("Input of the request is not valid")
+                .addKeyValue("method", request.method())
+                .addKeyValue("path", request.path())
+                .addKeyValue("reason", e.getMessage())
+                .log();
+
+        return error(Response.Status.BAD_REQUEST, e.getMessage(), e.getProbableSolution());
+    }
+
+    /**
+     * The ISIN is valid, but MOEX has no instrument with it
+     */
+    @ServerExceptionMapper(InstrumentNotFoundException.class)
+    public RestResponse<ErrorMessage> handleInstrumentNotFoundException(InstrumentNotFoundException e) {
+        log.atWarn()
+                .setMessage(e.getMessage())
+                .log();
+
+        return error(
+                Response.Status.NOT_FOUND,
+                e.getMessage(),
+                "Please, check the ISIN: e.g. find the bond on moex.com and copy its ISIN"
+        );
+    }
+
+    /**
+     * MOEX has the instrument, but it is not a bond, e.g. a share
+     */
+    @ServerExceptionMapper(UnsupportedInstrumentException.class)
+    public RestResponse<ErrorMessage> handleUnsupportedInstrumentException(UnsupportedInstrumentException e) {
+        log.atWarn()
+                .setMessage(e.getMessage())
+                .log();
+
+        return error(UNPROCESSABLE_CONTENT, e.getMessage(), "Please, enter the ISIN of a bond");
+    }
+
+    /**
+     * MOEX has not answered after all attempts, or has not published the data
+     */
+    @ServerExceptionMapper(MarketDataUnavailableException.class)
+    public RestResponse<ErrorMessage> handleMarketDataUnavailableException(MarketDataUnavailableException e) {
+        log.atWarn()
+                .setMessage(e.getMessage())
+                .log();
+
+        return error(Response.Status.SERVICE_UNAVAILABLE, e.getMessage(), "Please, try again in a few minutes");
     }
 
     /**

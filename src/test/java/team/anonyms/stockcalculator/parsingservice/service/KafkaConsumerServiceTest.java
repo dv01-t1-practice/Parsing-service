@@ -148,6 +148,27 @@ class KafkaConsumerServiceTest {
         assertResultOf(valid, results.get(1));
     }
 
+    @Test
+    void requestWithWrongIsinIsAnsweredWithoutParsing() {
+        ParsingRequest withTypo = request("RU000A10DQB7");
+        ParsingRequest tooShort = request("RU000A10DQB");
+        ParsingRequest valid = request("RU000A10DQB6");
+
+        kafkaConsumerService.consumeParsingRequests(List.of(withTypo, tooShort, valid));
+
+        assertEquals(List.of("RU000A10DQB6"), parsedCodes);
+        assertEquals(3, results.size());
+        assertEquals(withTypo.hypotheticalTradeId(), results.get(0).hypotheticalTradeId());
+        assertEquals(ParsingResult.Status.FAILED, results.get(0).status());
+        assertTrue(results.get(0).errorMessage().startsWith("Check digit of the ISIN does not match"));
+        assertEquals(
+                "ISIN must have 12 characters, but has 11; isin=RU000A10DQB",
+                results.get(1).errorMessage()
+        );
+        assertResultOf(valid, results.get(2));
+        assertEquals(ParsingResult.Status.SUCCESS, results.get(2).status());
+    }
+
     private static ParsingRequest request(String isin) {
         return new ParsingRequest(SCENARIO_ID, UUID.randomUUID(), isin);
     }

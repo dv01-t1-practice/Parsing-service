@@ -87,7 +87,9 @@ public class MoexBondParser {
                 .min(Comparator
                         .comparing((IssTable.Row match) -> !Integer.valueOf(1).equals(match.integer("is_traded")))
                         .thenComparing(match -> !code.equalsIgnoreCase(match.string("isin"))))
-                .orElseThrow(() -> new InstrumentNotFoundException("Instrument is not found on MOEX; isin=" + code));
+                .orElseThrow(() -> new InstrumentNotFoundException(
+                        "Instrument with ISIN " + code + " is not found on MOEX"
+                ));
 
         return new IssSecurity(
                 row.string("secid"),
