@@ -1,0 +1,13 @@
+{
+"securities": {
+	"columns": ["SECID", "BOARDID", "SHORTNAME", "SECNAME", "ISIN", "FACEUNIT", "CURRENCYID", "FACEVALUE", "LOTSIZE", "COUPONVALUE", "COUPONPERCENT", "COUPONPERIOD", "NEXTCOUPON", "MATDATE", "OFFERDATE"], 
+	"data": [
+		["SU26238RMFS4", "TQOB", "ОФЗ 26238", "ОФЗ-ПД 26238 15\/05\/2041", "RU000A1038V6", "SUR", "SUR", 1000, 1, 35.4, 7.1000000000, 182, "2027-06-02", "2041-05-15", null]
+	]
+},
+"marketdata_yields": {
+	"columns": ["YIELDDATE", "YIELDDATETYPE"], 
+	"data": [
+		["2041-05-15", "MATDATE"]
+	]
+}}

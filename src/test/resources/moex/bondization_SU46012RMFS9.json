@@ -1,0 +1,23 @@
+{
+"coupons": {
+	"columns": ["coupondate", "startdate", "facevalue", "value", "valueprc"], 
+	"data": [
+		["2027-09-08", "2026-09-09", 825, 1.16, 0.1410000000],
+		["2028-09-06", "2027-09-08", 825, 62.1, 8.8960000000],
+		["2029-09-05", "2028-09-06", 825, 13.02, 2.2710000000]
+	]
+},
+"amortizations": {
+	"columns": ["amortdate", "facevalue", "value", "valueprc"], 
+	"data": [
+		["2027-09-08", 825, 125, 12.5],
+		["2028-09-06", 825, 125, 12.5],
+		["2029-09-05", 825, 575, 57.5]
+	]
+},
+"offers": {
+	"columns": ["offerdate", "facevalue", "price", "value"], 
+	"data": [
+
+	]
+}}
